@@ -283,6 +283,7 @@ function Test-PSComplexity {
           * a path matched no PowerShell file, even if other paths did;
           * nothing at all was measured;
           * a file could not be read or did not parse;
+          * a changed PowerShell file lies under a given path but was not read;
           * an acceptance or a baseline entry no longer describes the run.
 
         The last of those is a fault in the policy rather than a complaint about the code, so
@@ -365,6 +366,10 @@ function Test-PSComplexity {
         the units in those files are gated; every unit of a named file is. An empty list is
         refused, because a failed diff command prints nothing. Paths are resolved against the
         current directory, so run from the repository root.
+
+        A changed .ps1 or .psm1 under Path that the run did not read is refused, with -ChangedDiff
+        too: without -Recurse, only the files directly in a directory are read. A file outside Path,
+        or one the config excludes, is left out.
 
     .PARAMETER ChangedDiff
         A unified diff, for example the output of `git diff --unified=0 origin/main...HEAD`. Only
@@ -585,7 +590,7 @@ function Test-PSComplexity {
         if ($notice) { Write-Warning $notice }
 
         # The decision lives in Scan.ps1 beside the scan it judges: it is a rule about what a
-        # measurement is worth, and this command is meant to stay a thin predicate. Both
+        # measurement is worth, and this command is meant to stay a thin predicate. The
         # scan-level refusals are sequenced there, because which one fires first is itself a
         # decision -- see Get-PSCxScanFault.
         $scanFault = Get-PSCxScanFault -Scan $scan -Path $paths `

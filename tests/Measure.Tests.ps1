@@ -1887,6 +1887,35 @@ Describe 'gating only the changed lines (#168)' {
     }
 }
 
+Describe 'a changed file the gate did not read is refused, not passed over (#240)' {
+    BeforeAll {
+        $script:d240 = Join-Path $TestDrive "unread-$([System.Guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Path (Join-Path $script:d240 'src/sub') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $script:d240 'src/good.ps1') -Value 'function Get-Good { 1 }'
+        Set-Content -LiteralPath (Join-Path $script:d240 'src/sub/bad.ps1') -Value 'function Get-Bad($a) { if ($a) { if ($a -gt 1) { 1 } } }'
+        Set-Content -LiteralPath (Join-Path $script:d240 'policy.json') -Value '{ "schemaVersion": 1, "exclude": ["src/sub"] }'
+        $script:gate240 = @{ Path = './src'; MaxCyclomatic = 2; MaxCognitive = 1; WarningAction = 'SilentlyContinue' }
+        $script:diff240 = @('--- a/src/sub/bad.ps1', '+++ b/src/sub/bad.ps1', '@@ -1 +1 @@', '-x', '+y')
+    }
+    BeforeEach { Push-Location $script:d240 }
+    AfterEach { Pop-Location }
+
+    It 'refuses without -Recurse, alone, beside a file that was read, and in a diff' {
+        $refusal = '*were not read: src/sub/bad.ps1. Add -Recurse*'
+        { Test-PSComplexity @script:gate240 -NoConfig -ChangedFile 'src/sub/bad.ps1' } | Should-Throw -ExceptionMessage $refusal
+        { Test-PSComplexity @script:gate240 -NoConfig -ChangedFile 'src/good.ps1', 'src/sub/bad.ps1' } | Should-Throw -ExceptionMessage $refusal
+        { Test-PSComplexity @script:gate240 -NoConfig -ChangedDiff $script:diff240 } | Should-Throw -ExceptionMessage $refusal
+    }
+
+    It 'judges the file with -Recurse' {
+        Test-PSComplexity @script:gate240 -NoConfig -Recurse -ChangedFile 'src/sub/bad.ps1' | Should-BeFalse
+    }
+
+    It 'passes when the config excludes it' {
+        Test-PSComplexity @script:gate240 -ConfigFile ./policy.json -ChangedFile 'src/good.ps1', 'src/sub/bad.ps1' | Should-BeTrue
+    }
+}
+
 Describe 'a path the gate cannot read is refused, not skipped' {
     # The failure this whole module exists to name, aimed inward. Get-PSCxEmptyScanFault counts
     # UNITS, so it can only see a run that measured nothing at all -- and a single valid path

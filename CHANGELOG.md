@@ -5,6 +5,18 @@ All notable changes to PSComplexity are documented here. Format follows
 
 ## [Unreleased]
 
+## [0.7.3] - 2026-12-28
+
+### For consumers
+
+**The gate refuses a changed file it did not read.** Without `-Recurse`, `Test-PSComplexity ./src` reads
+only the files directly in `src`. With `-ChangedFile` or `-ChangedDiff`, a change in `src/sub` was then
+never measured, and the gate passed, also when it did measure another changed file. It now stops, names
+the file and says to add `-Recurse`. A changed file outside the given paths is still left out, and so is
+one the config excludes. If you gate only a top folder on purpose and pass the changes of the whole
+repository, exclude the subdirectories in `.pscomplexity.json`. No score changes, and
+`Measure-PSComplexity` is unchanged.
+
 ## [0.7.2] - 2026-12-28
 
 ### For consumers
