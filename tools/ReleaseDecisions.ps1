@@ -667,14 +667,20 @@ function Get-PSCxUngatedJobFault {
     $unread = [System.Collections.Generic.List[string]]::new()
     $job = $null
     $inJobs = $false
+    $inNeeds = $false
     foreach ($l in $Line) {
-        if ($l -match '^\S' -and $l -notmatch '^#') { $inJobs = $l -match '^jobs:'; $job = $null }
+        if ($l -match '^\s*(#.*)?$') { continue }
+        # A list may go on over the next lines: deeper, or with its dashes under the key itself.
+        $inNeeds = $inNeeds -and $l -match '^    (- | )'
+        if ($l -match '^\S') { $inJobs = $l -match '^jobs:'; $job = $null }
         elseif ($inJobs -and $l -match '^  ([\w-]+):\s*(#.*)?$') { $job = $Matches[1]; $needs[$job] = @() }
-        elseif ($inJobs -and $l -match '^ {1,3}[^\s#]') {
+        elseif ($inJobs -and $l -match '^ {1,3}\S') {
             $unread.Add("The line '$($l.Trim())' stands where a job's name does and cannot be read as one, so nothing can say whether '$Aggregate' waits for it. Write it as '  name:'.")
         }
-        elseif ($job -and $l -match '^    needs:\s*\[?([^\]#]*)') {
-            $needs[$job] = @($Matches[1] -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        elseif ($job -and $l -match '^    needs:') { $inNeeds = $true }
+        if ($inNeeds) {
+            $value = $l -replace '^    needs:', '' -replace '\s#.*$', ''
+            $needs[$job] += @([regex]::Matches($value, '[A-Za-z_][\w-]*').Value | Where-Object { $_ })
         }
     }
     if (-not $needs.ContainsKey($Aggregate)) {
@@ -690,19 +696,42 @@ function Get-PSCxUngatedJobFault {
         })
 }
 
+function Get-PSCxWorkflowKeyLine {
+    # The lines of a workflow with everything blanked that cannot hold a key: comments, the text of
+    # a `run: |` block, and the value of a one-line `run:` or `name:`. For the rules that refuse a
+    # key by its word, because YAML can spell a key in more ways than a pattern can.
+    #
+    # In doubt a line is kept: a comment after a quote is not recognised as one. A word too many is
+    # refused with a message; a key too few would pass in silence.
+    [OutputType([string[]])]
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [AllowEmptyCollection()] [AllowEmptyString()] [string[]]$Line)
+    $block = -1
+    return [string[]]@(foreach ($l in $Line) {
+            $indent = $l.Length - $l.TrimStart().Length
+            # The text of a block is indented deeper than the key that opened it.
+            if ($block -ge 0 -and ($l.Trim() -eq '' -or $indent -gt $block)) { ''; continue }
+            $block = -1
+            $text = $l -replace '^([^"''#]*?)(^|\s)#.*$', '$1'
+            if ($text -match '^( *(?:- +)?)[\w-]+:\s+[|>][-+\d]*\s*$') { $block = $Matches[1].Length }
+            $text -replace '^( *(?:- +)?(?:run|name):\s).*$', '$1'
+        })
+}
+
 function Get-PSCxSwallowedFailureFault {
     <#
     .SYNOPSIS
         The places in a workflow where a failure is reported as success, or not at all.
     .DESCRIPTION
-        Waiting for a job is not enough when that job cannot report a failure. Three edits do that
+        Waiting for a job is not enough when that job cannot report a failure. These edits do that
         without touching `needs`:
 
         - `continue-on-error` on a job or a step, which then counts as success. No step here may
-          fail unseen, so there is no list of exceptions. The word is refused wherever it stands
-          outside a comment line, because YAML can spell the key in more ways than a pattern can.
+          fail unseen, so there is no list of exceptions.
         - `exclude` in a matrix. The leg it drops, such as all of Windows, never runs, and the rest
-          of the matrix still counts as success. Refused by its word for the same reason.
+          of the matrix still counts as success.
+        - A job with an `os` matrix that does not run on `matrix.os`. Every leg then runs on one
+          system, under names that say otherwise.
         - No `if: always()` on the aggregate. A failed job then SKIPS it, and GitHub accepts a
           skipped required check as passed.
     #>
@@ -715,15 +744,23 @@ function Get-PSCxSwallowedFailureFault {
     $faults = [System.Collections.Generic.List[string]]::new()
     $job = ''
     $always = $false
-    foreach ($l in $Line) {
+    $hasOs = [System.Collections.Generic.List[string]]::new()
+    $runsOnOs = [System.Collections.Generic.List[string]]::new()
+    foreach ($l in Get-PSCxWorkflowKeyLine -Line $Line) {
         if ($l -match '^  ([\w-]+):') { $job = $Matches[1] }
-        if ($job -eq $Aggregate -and $l -match '^    if:\s*always\(\)\s*(#.*)?$') { $always = $true }
-        if ($l -match '^\s*#') { continue }
+        if ($job -eq $Aggregate -and $l -match '^    if:\s*(always\(\)|\$\{\{\s*always\(\)\s*\}\})\s*$') { $always = $true }
+        if ($l -match '^        os:') { $hasOs.Add($job) }
+        if ($l -match '^    runs-on:\s*\$\{\{\s*matrix\.os\s*\}\}\s*$') { $runsOnOs.Add($job) }
         if ($l -match 'continue-on-error') {
             $faults.Add("The job '$job' has continue-on-error, so a failure in it counts as success.")
         }
         if ($l -cmatch '\bexclude\b') {
             $faults.Add("The job '$job' has 'exclude', so a leg of its matrix can disappear while the job still counts as success.")
+        }
+    }
+    foreach ($o in $hasOs) {
+        if ($o -notin $runsOnOs) {
+            $faults.Add("The job '$o' has an os matrix but does not say 'runs-on: `${{ matrix.os }}', so its legs do not run on the systems they are named after.")
         }
     }
     if (-not $always) {
@@ -734,10 +771,31 @@ function Get-PSCxSwallowedFailureFault {
 
 # The steps of ci.yml that may be skipped, and the exact condition each may have.
 $script:PSCxStepCondition = @{
-    'Cache downloaded PowerShell runtimes'                                     = "matrix.os == 'windows-latest' && steps.plan.outputs.compatibility == 'true'"
-    'PowerShell compatibility (every supported PowerShell, one leg per minor)' = "matrix.os == 'windows-latest' && steps.plan.outputs.compatibility == 'true'"
-    'Pester compatibility (every supported Pester, one leg per minor)'         = "steps.plan.outputs.compatibility == 'true'"
-    'Self-assess (PSMutant mutation testing, one part)'                        = "steps.plan.outputs.selfmutation == 'true'"
+    'Cache downloaded PowerShell runtimes'                                     = "matrix.os == 'windows-latest' && steps.plan.outputs.compatibility != 'false'"
+    'PowerShell compatibility (every supported PowerShell, one leg per minor)' = "matrix.os == 'windows-latest' && steps.plan.outputs.compatibility != 'false'"
+    'Pester compatibility (every supported Pester, one leg per minor)'         = "steps.plan.outputs.compatibility != 'false'"
+    'Self-assess (PSMutant mutation testing, one part)'                        = "steps.plan.outputs.selfmutation != 'false'"
+}
+
+# The steps each job of ci.yml must have. A step that is gone fails nothing.
+$script:PSCxRequiredStep = @{
+    gates    = @(
+        'Gate plan (which expensive gates this change can affect)'
+        'Module manifest is valid + imports'
+        'CI parity (the capabilities both repos share)'
+        'Release consistency (ModuleVersion, CHANGELOG, ReleaseNotes)'
+        'Lint (PSScriptAnalyzer)'
+        'Tests (reference scores + self-complexity gate)'
+        'Order independence (the suite, reversed)'
+        'Coverage gate (100%)'
+        'PowerShell compatibility (every supported PowerShell, one leg per minor)'
+        'Pester compatibility (every supported Pester, one leg per minor)'
+    )
+    mutation = @(
+        'Gate plan (which expensive gates this change can affect)'
+        'Self-assess (PSMutant mutation testing, one part)'
+    )
+    test     = @('Every job passed')
 }
 
 function Get-PSCxStepConditionFault {
@@ -757,10 +815,93 @@ function Get-PSCxStepConditionFault {
             if ($l -match '^      - ') { $step = '' }
             if ($l -match '^      (?:- |  )name:\s*(.+?)\s*$') { $step = $Matches[1] }
             # Any spelling of the key at a step's own depth, or inside `- { ... }`.
-            if ($l -match '^      (?:- |  )\s*(?:\{.*)?["'']?\bif\b["'']?\s*:\s*(.*?)\s*$' -and ($step -eq '' -or $Allowed[$step] -cne $Matches[1])) {
-                "The step '$step' has the condition '$($Matches[1])', which tools/ReleaseDecisions.ps1 does not list for it. A skipped step leaves its job green."
+            if ($l -match '^      (?:- |  )\s*(?:\{.*)?["'']?\bif\b["'']?\s*:\s*(.*?)\s*$') {
+                $condition = $Matches[1] -replace '^\$\{\{\s*(.*?)\s*\}\}$', '$1'
+                if ($step -eq '' -or $Allowed[$step] -cne $condition) {
+                    "The step '$step' has the condition '$condition', which is not the one listed for it. A skipped step leaves its job green. If the condition is right, put it in `$script:PSCxStepCondition in tools/ReleaseDecisions.ps1, under the step's name."
+                }
             }
         })
+}
+
+function Get-PSCxWorkflowStep {
+    # Every step of a workflow: the Job it is in, its Name and Id, and the Index of its first line.
+    # An alias (`- *plan`) has the name and id of the step its anchor marks.
+    [OutputType([pscustomobject])]
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [AllowEmptyCollection()] [AllowEmptyString()] [string[]]$Line)
+    $anchor = @{}
+    $job = ''
+    $step = $null
+    $steps = for ($i = 0; $i -lt $Line.Count; $i++) {
+        $l = $Line[$i]
+        if ($l -match '^  ([\w-]+):') { $job = $Matches[1]; $step = $null }
+        if ($l -match '^      - \*([\w-]+)\s*(#.*)?$') {
+            $of = $anchor[$Matches[1]]
+            $step = $null
+            [pscustomobject]@{ Job = $job; Name = $of.Name; Id = $of.Id; Index = $i }
+        }
+        elseif ($l -match '^      - ') {
+            $step = [pscustomobject]@{ Job = $job; Name = ''; Id = ''; Index = $i }
+            if ($l -match '^      - &([\w-]+)') { $anchor[$Matches[1]] = $step }
+            $step
+        }
+        if ($step -and $l -match '^      (?:- |  )(name|id):\s*(.+?)\s*$') { $step.($Matches[1]) = $Matches[2] }
+    }
+    return $steps
+}
+
+function Get-PSCxStepFault {
+    <#
+    .SYNOPSIS
+        The steps a workflow has lost: one a job must have, or one a condition reads from.
+    .DESCRIPTION
+        Neither fails by itself. A deleted step leaves its job green. And `steps.plan.outputs.x` is
+        empty, not an error, when no earlier step of the same job has the id `plan`, so the condition
+        is decided without the plan's answer.
+    #>
+    [OutputType([string[]])]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [AllowEmptyString()] [string[]]$Line,
+        [hashtable]$Required = $script:PSCxRequiredStep
+    )
+    $steps = @(Get-PSCxWorkflowStep -Line $Line)
+    $faults = [System.Collections.Generic.List[string]]::new()
+    foreach ($job in $Required.Keys | Sort-Object) {
+        $has = @($steps | Where-Object { $_.Job -eq $job })
+        foreach ($name in $Required[$job]) {
+            if ($name -notin $has.Name) {
+                $faults.Add("The job '$job' has no step '$name'. If it was renamed or removed on purpose, change `$script:PSCxRequiredStep in tools/ReleaseDecisions.ps1 too.")
+            }
+        }
+    }
+    $job = ''
+    for ($i = 0; $i -lt $Line.Count; $i++) {
+        if ($Line[$i] -match '^\s*#') { continue }
+        if ($Line[$i] -match '^  ([\w-]+):') { $job = $Matches[1] }
+        foreach ($m in [regex]::Matches($Line[$i], '\bsteps\.([\w-]+)\.')) {
+            # The step this line is in does not count: its own outputs do not exist yet.
+            $before = @($steps | Where-Object { $_.Job -eq $job -and $_.Index -le $i } | Select-Object -SkipLast 1)
+            if ($m.Groups[1].Value -cnotin $before.Id) {
+                $faults.Add("Line $($i + 1) reads steps.$($m.Groups[1].Value), but no earlier step of the job '$job' has that id. Its outputs are then empty, so the condition is decided without them.")
+            }
+        }
+    }
+    return $faults.ToArray()
+}
+
+function Get-PSCxHiddenFailureFault {
+    # Every rule about what the last job of ci.yml could miss, as one list for the script and the tests.
+    [OutputType([string[]])]
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [AllowEmptyCollection()] [AllowEmptyString()] [string[]]$Line)
+    return [string[]]@(
+        Get-PSCxUngatedJobFault -Line $Line
+        Get-PSCxSwallowedFailureFault -Line $Line
+        Get-PSCxStepConditionFault -Line $Line
+        Get-PSCxStepFault -Line $Line
+    )
 }
 
 function Get-PSCxMutationPartFault {
