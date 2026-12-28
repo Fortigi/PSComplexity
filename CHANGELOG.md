@@ -14,8 +14,18 @@ only the files directly in `src`. With `-ChangedFile` or `-ChangedDiff`, a chang
 never measured, and the gate passed, also when it did measure another changed file. It now stops, names
 the file and says to add `-Recurse`. A changed file outside the given paths is still left out, and so is
 one the config excludes. If you gate only a top folder on purpose and pass the changes of the whole
-repository, exclude the subdirectories in `.pscomplexity.json`. No score changes, and
-`Measure-PSComplexity` is unchanged.
+repository, exclude the subdirectories in `.pscomplexity.json`. This one moves
+no score, and `Measure-PSComplexity` is unchanged by it.
+
+**Code in a constructor's `base(...)` call now scores in that constructor.** It was counted under
+`<script-body>`, so a constructor could stay under the ceiling while the script body got the blame: an
+`if` with 20 conditions there gave the script body 21 and the constructor 1. Cyclomatic, cognitive and
+the `-Detailed` contributions all move to the constructor.
+
+**The metric version is now 3, so a committed baseline has to be written again.** The gate refuses a
+baseline recorded against version 2, and `-CompareTo` a report from it. Run the gate once with
+`-UpdateBaseline` and review the diff. Only files with code in a `base(...)` call score differently;
+everything else, every SonarSource reference case included, is unchanged.
 
 ## [0.7.2] - 2026-12-28
 

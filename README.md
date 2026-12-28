@@ -145,12 +145,14 @@ second is reported as skipped, naming the first, and the gate refuses the run un
 
 `MetricVersion` increments whenever a score can change for source that did not -- a narrower
 rule than the module version, so a bug fix that only affects messages, or a new field on this
-record, leaves it alone. It has happened twice: 0.3.0 taught the metric PowerShell's own flow
-constructs, and 0.4.0 stopped merging two units written on one line. Both were corrections, and
-both silently re-scored code nobody had touched. Anything that persists or compares scores should
+record, leaves it alone. Before it existed it had happened twice: 0.3.0 taught the metric
+PowerShell's own flow constructs, and 0.4.0 stopped merging two units written on one line. Both were
+corrections, and both silently re-scored code nobody had touched. Anything that persists or compares scores should
 refuse to compare across two values rather than mix them. It starts at **1** with 0.4.0; earlier
 releases carry no version and are not comparable with these. It is **2** from 0.6.0, which scores
-the `.ForEach()` and `.Where()` methods as the cmdlets they mirror.
+the `.ForEach()` and `.Where()` methods as the cmdlets they mirror, and **3** from 0.7.3, which scores
+code in the arguments of a constructor's `base(...)` call in that constructor instead of in
+`<script-body>`.
 
 Those names, their order and their types are the public contract, and a test asserts them
 exactly -- a sixth field fails the suite, so widening this is a decision rather than a side
@@ -352,7 +354,7 @@ The file looks like this:
 ```json
 {
   "schemaVersion": 1,
-  "metricVersion": 2,
+  "metricVersion": 3,
   "generatedAt": "2026-08-25T09:12:44Z",
   "units": [
     { "file": "src/Parser.ps1", "unit": "Read-Token", "cyclomatic": 34, "cognitive": 41 }
@@ -606,7 +608,7 @@ Three fields are required for the same reason the summary exists at all:
 
 | Required | Because |
 |---|---|
-| `metricVersion` | the metric has moved twice for source that did not change; a stored number that cannot be checked for comparability is a trend chart waiting to mislead |
+| `metricVersion` | the metric has moved more than once for source that did not change; a stored number that cannot be checked for comparability is a trend chart waiting to mislead |
 | `scope` | an aggregate that cannot say what it covered is not an aggregate anyone can act on |
 | `skipped` | a report that omits what it could not read describes a smaller job than the one it was asked to do |
 

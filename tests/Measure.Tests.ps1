@@ -801,6 +801,25 @@ function Process { if (1) { } }
         ($script:clsRecs | Where-Object Unit -eq 'Order.Order').Cyclomatic | Should-Be 2
     }
 
+    It 'scores code in a base() call in the constructor, not in the script body (#241)' {
+        $file = Join-Path $TestDrive "base-$([guid]::NewGuid()).ps1"
+        Set-Content -LiteralPath $file -Value @'
+class A { A([object]$x) { } }
+class B : A {
+    B([bool]$x, [bool]$y) : base(
+        $(if ($x -and $y) { 1 } else { 2 })
+    ) {
+        if ($x) { 'z' }
+    }
+}
+'@
+        $units = @(Measure-PSComplexity -Path $file -Detailed)
+        $line = foreach ($u in $units) { '{0} {1}/{2}' -f $u.Unit, $u.Cyclomatic, $u.Cognitive }
+        (($line | Sort-Object) -join ', ') | Should-Be '<script-body> 1/0, A.A 1/0, B.B 4/4'
+        $parts = foreach ($c in ($units | Where-Object Unit -eq 'B.B').Contributions) { "$($c.Line) $($c.Construct)" }
+        ($parts -join ', ') | Should-Be '4 if, 4 boolean-run, 4 else, 6 if'
+    }
+
     It 'reports a static method' {
         ($script:clsRecs | Where-Object Unit -eq 'Order.Helper').Cyclomatic | Should-Be 1
     }
