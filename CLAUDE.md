@@ -68,8 +68,9 @@ two machines by source file:
   nothing else.** Those are the two legs of the last job, and each checks every other job on both
   operating systems. A new job goes in its `needs`; anything but `success` fails it, so a planned skip
   skips STEPS and never a job. `tools/Test-PSCxJobResult.ps1` also reads `ci.yml` itself and refuses a
-  job missing from `needs`, `continue-on-error`, and a last job without `if: always()`: the unit tests
-  hold the same, but they run inside a job such an edit can hide.
+  job missing from `needs` or written in a form it cannot read, `continue-on-error`, `exclude` in a
+  matrix, a step `if:` that `$script:PSCxStepCondition` does not list, and a last job without
+  `if: always()`: the unit tests hold the same, but they run inside a job such an edit can hide.
 - **`tests/PolicyScale.Tests.ps1` is in no covering suite on purpose** (#242). It is one timing test that
   took most of `tests/Policy.Tests.ps1`'s time for every mutant of `src/Policy.ps1`, and a timing
   failure on a busy machine reads as a kill. The ordinary test run executes it.

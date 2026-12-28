@@ -55,6 +55,13 @@ Describe 'Get-PSCxUngatedJobFault' {
         $f[0] | Should-BeLikeString "*does not wait for the job 'mutation'*"
     }
 
+    It 'refuses the job line "<_>", which it cannot read' -ForEach '  "lint":', '  lint :', '  li.nt:', '  lint: { runs-on: x }', '   lint:' {
+        # Unread, the job would be missing from needs without anybody noticing.
+        $f = @(Get-PSCxUngatedJobFault -Line (@('jobs:', $_, '    runs-on: x') + (JobList '[gates, mutation]')[3..10]))
+        $f.Count | Should-Be 1
+        $f[0] | Should-BeLikeString "The line '$($_.Trim())' stands where*"
+    }
+
     It 'refuses a workflow without the aggregate, or with nothing beside it' {
         @(Get-PSCxUngatedJobFault -Line @('jobs:', '  gates:', '    runs-on: x')) -join ' ' | Should-BeLikeString "No job named 'test'*"
         @(Get-PSCxUngatedJobFault -Line @('jobs:', '  test:', '    runs-on: x')) -join ' ' | Should-BeLikeString '*is the only job*'
@@ -67,11 +74,23 @@ Describe 'Get-PSCxSwallowedFailureFault' {
         @{ Where = 'a named step'; Job = 'mutation'; Find = '      - *modules'; Add = '      - name: x', '        continue-on-error: true'; From = '  mutation:' }
         @{ Where = 'the first line of a step'; Job = 'mutation'; Find = '      - *modules'; Add = '      - continue-on-error: true'; From = '  mutation:' }
         @{ Where = 'the last job itself'; Job = 'test'; Find = '    if: always()'; Add = '    continue-on-error: ${{ true }}' }
+        @{ Where = 'a job, in quotes'; Job = 'mutation'; Find = '  mutation:'; Add = '    "continue-on-error": true' }
+        @{ Where = 'a job, with a space before the colon'; Job = 'mutation'; Find = '  mutation:'; Add = '    continue-on-error : true' }
+        @{ Where = 'a step in braces'; Job = 'mutation'; Find = '      - *modules'; Add = '      - { run: exit 1, continue-on-error: true }'; From = '  mutation:' }
+        @{ Where = 'a step after two spaces'; Job = 'mutation'; Find = '      - *modules'; Add = '      -  continue-on-error: true'; From = '  mutation:' }
     ) {
         $from = $_.ContainsKey('From') ? $From : 'jobs:'
         $f = @(Get-PSCxSwallowedFailureFault -Line (Edited -Find $Find -Replace (@($Find) + $Add) -From $from))
         $f.Count | Should-Be 1
         $f[0] | Should-Be "The job '$Job' has continue-on-error, so a failure in it counts as success."
+    }
+
+    It 'catches a matrix leg left out by <_>' -ForEach '        exclude: [{ os: windows-latest }]', '        "exclude" : [{ os: windows-latest }]' {
+        # The remaining legs succeed, so the job does too, and Windows was never tested.
+        $os = '        os: [ubuntu-latest, windows-latest]'
+        $f = @(Get-PSCxSwallowedFailureFault -Line (Edited -Find $os -Replace $os, $_))
+        $f.Count | Should-Be 1
+        $f[0] | Should-BeLikeString "The job 'gates' has 'exclude'*"
     }
 
     It 'catches a last job that a failed one would skip' {
@@ -83,10 +102,37 @@ Describe 'Get-PSCxSwallowedFailureFault' {
     }
 }
 
+Describe 'Get-PSCxStepConditionFault' {
+    It 'catches <Case>' -ForEach @(
+        @{ Case = 'a misspelled plan output'; Find = "        if: steps.plan.outputs.selfmutation == 'true'"; Replace = @("        if: steps.plan.outputs.selfmutations == 'true'"); Step = 'Self-assess*' }
+        @{ Case = 'tests kept off Windows'; Find = '      - name: Tests (reference scores + self-complexity gate)'; Step = 'Tests (reference*'
+            Replace = @('      - name: Tests (reference scores + self-complexity gate)', "        if: matrix.os == 'ubuntu-latest'")
+        }
+        @{ Case = 'the key in quotes'; Find = '      - name: Tests (reference scores + self-complexity gate)'; Step = 'Tests (reference*'
+            Replace = @('      - name: Tests (reference scores + self-complexity gate)', '        "if" : false')
+        }
+        @{ Case = 'a condition before the name'; Find = '      - name: Tests (reference scores + self-complexity gate)'; Step = ''
+            Replace = @('      - if: false', '        name: Tests (reference scores + self-complexity gate)')
+        }
+    ) {
+        $f = @(Get-PSCxStepConditionFault -Line (Edited -Find $Find -Replace $Replace))
+        $f.Count | Should-Be 1
+        $f[0] | Should-BeLikeString "The step '$Step' has the condition*"
+    }
+
+    It 'lists only steps ci.yml has, each with its condition' {
+        # With nothing allowed every condition is named, which also shows that they are all read.
+        $f = @(Get-PSCxStepConditionFault -Line $script:ciLine -Allowed @{})
+        $f.Count | Should-Be $script:PSCxStepCondition.Count
+        foreach ($name in $script:PSCxStepCondition.Keys) { ($f -join "`n").Contains("'$name'") | Should-BeTrue -Because $name }
+    }
+}
+
 Describe 'ci.yml as shipped' {
     It 'lets no failure past its last job' {
         @(Get-PSCxUngatedJobFault -Line $script:ciLine) -join "`n" | Should-Be ''
         @(Get-PSCxSwallowedFailureFault -Line $script:ciLine) -join "`n" | Should-Be ''
+        @(Get-PSCxStepConditionFault -Line $script:ciLine) -join "`n" | Should-Be ''
     }
 
     It 'reports under the two names branch protection and publish.yml wait for' {

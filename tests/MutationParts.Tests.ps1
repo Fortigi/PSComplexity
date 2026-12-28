@@ -16,6 +16,14 @@ BeforeAll {
     }
 }
 
+Describe 'the self config' {
+    It 'mutates every file in src/' {
+        # A new file nobody adds is accepted by a whole run and by the parts, and never mutated.
+        $files = @(Get-ChildItem -LiteralPath (Join-Path $script:repo 'src') -Filter *.ps1 | ForEach-Object { "src/$($_.Name)" })
+        (@($script:base.mutate | Sort-Object) -join "`n") | Should-Be (@($files | Sort-Object) -join "`n")
+    }
+}
+
 Describe 'Get-PSCxMutationPart' {
     It 'puts every file of the self config in exactly one part' {
         $held = @(Get-PSCxMutationPart -Mutate @($script:base.mutate) | ForEach-Object { $_.File })
@@ -66,6 +74,11 @@ Describe 'Get-PSCxMutationPartConfig' {
     It 'refuses a declaration about a file no part mutates' {
         { Get-PSCxMutationPartConfig -BaseConfig (SmallConfig -Equivalent @{ 'gone:F:d' = 'why' }) -Part ([pscustomobject]@{ File = @('a') }) -ReportPath 'r' } |
             Should-Throw -ExceptionMessage "*'gone:F:d' names no file in mutate*"
+    }
+
+    It 'refuses tests for a file no part mutates, as a whole run does' {
+        { Get-PSCxMutationPartConfig -BaseConfig (SmallConfig -Mutate 'a' -Equivalent @{}) -Part ([pscustomobject]@{ File = @('a') }) -ReportPath 'r' } |
+            Should-Throw -ExceptionMessage '*maps tests to files it does not mutate: b.*'
     }
 
     It 'refuses a file without a covering suite' {

@@ -554,10 +554,11 @@ function Test-PSCxSkipSafePath {
         Whether a changed path is one the named expensive gate cannot be affected by.
     .DESCRIPTION
         SelfMutation runs the module from its manifest against the covering suites the self config
-        maps, so every OTHER test file is outside what it reads, and so is tools/ except the three
-        files that divide the run and judge it. Compatibility runs the
+        maps, so every OTHER test file is outside what it reads, and so is tools/ except the files
+        that divide the run, judge it or decide whether it starts. Compatibility runs the
         two compatibility scripts, which build their fixtures themselves and dot-source the decisions
-        file, so tests/ is outside it and only those three files under tools/ are inside.
+        file, so tests/ is outside it and only those files and the plan's own script under
+        tools/ are inside.
 
         Neither list mentions src/, schemas/, the manifest, the root module, pins.env or ci.yml,
         which is the point: those are not safe for either gate, so they run it.
@@ -574,11 +575,11 @@ function Test-PSCxSkipSafePath {
     $p = $Path -replace '\\', '/'
     foreach ($re in $script:PSCxSkipSafePattern) { if ($p -match $re) { return $true } }
     if ($Gate -eq 'SelfMutation') {
-        if ($p -match '^tools/') { return $p -notmatch '^tools/(MutationParts|Invoke-PSCxMutationPart|ReleaseDecisions)\.ps1$' }
+        if ($p -match '^tools/') { return $p -notmatch '^tools/(MutationParts|Invoke-PSCxMutationPart|ReleaseDecisions|Get-PSCxGatePlan)\.ps1$' }
         return ($p -match '^tests/') -and ($p -notin $CoveringSuite)
     }
     if ($p -match '^tests/') { return $true }
-    return ($p -match '^tools/') -and ($p -notmatch '^tools/(Test-PSCx(PowerShell|Pester)Compatibility|ReleaseDecisions)\.ps1$')
+    return ($p -match '^tools/') -and ($p -notmatch '^tools/(Test-PSCx(PowerShell|Pester)Compatibility|ReleaseDecisions|Get-PSCxGatePlan)\.ps1$')
 }
 
 function Get-PSCxGatePlan {
@@ -653,7 +654,8 @@ function Get-PSCxUngatedJobFault {
         green.
 
         A workflow without the aggregate, or without any other job, is a fault as well. Either way
-        there was nothing to compare, and an empty comparison passes.
+        there was nothing to compare, and an empty comparison passes. So is a job line this cannot
+        read, such as a quoted name: a job it does not see is a job it does not miss.
     #>
     [OutputType([string[]])]
     [CmdletBinding()]
@@ -662,11 +664,15 @@ function Get-PSCxUngatedJobFault {
         [string]$Aggregate = 'test'
     )
     $needs = @{}
+    $unread = [System.Collections.Generic.List[string]]::new()
     $job = $null
     $inJobs = $false
     foreach ($l in $Line) {
         if ($l -match '^\S' -and $l -notmatch '^#') { $inJobs = $l -match '^jobs:'; $job = $null }
-        elseif ($inJobs -and $l -match '^  ([\w-]+):') { $job = $Matches[1]; $needs[$job] = @() }
+        elseif ($inJobs -and $l -match '^  ([\w-]+):\s*(#.*)?$') { $job = $Matches[1]; $needs[$job] = @() }
+        elseif ($inJobs -and $l -match '^ {1,3}[^\s#]') {
+            $unread.Add("The line '$($l.Trim())' stands where a job's name does and cannot be read as one, so nothing can say whether '$Aggregate' waits for it. Write it as '  name:'.")
+        }
         elseif ($job -and $l -match '^    needs:\s*\[?([^\]#]*)') {
             $needs[$job] = @($Matches[1] -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
         }
@@ -674,6 +680,7 @@ function Get-PSCxUngatedJobFault {
     if (-not $needs.ContainsKey($Aggregate)) {
         return [string[]]@("No job named '$Aggregate' was found. Branch protection and publish.yml wait for that check, so without it nothing merges and nothing ships.")
     }
+    if ($unread.Count -gt 0) { return $unread.ToArray() }
     $others = @($needs.Keys | Where-Object { $_ -ne $Aggregate } | Sort-Object)
     if ($others.Count -eq 0) { return [string[]]@("'$Aggregate' is the only job found, so there was nothing for it to wait for.") }
     return [string[]]@(foreach ($o in $others) {
@@ -688,11 +695,14 @@ function Get-PSCxSwallowedFailureFault {
     .SYNOPSIS
         The places in a workflow where a failure is reported as success, or not at all.
     .DESCRIPTION
-        Waiting for a job is not enough when that job cannot report a failure. Two edits do that
+        Waiting for a job is not enough when that job cannot report a failure. Three edits do that
         without touching `needs`:
 
         - `continue-on-error` on a job or a step, which then counts as success. No step here may
-          fail unseen, so there is no list of exceptions.
+          fail unseen, so there is no list of exceptions. The word is refused wherever it stands
+          outside a comment line, because YAML can spell the key in more ways than a pattern can.
+        - `exclude` in a matrix. The leg it drops, such as all of Windows, never runs, and the rest
+          of the matrix still counts as success. Refused by its word for the same reason.
         - No `if: always()` on the aggregate. A failed job then SKIPS it, and GitHub accepts a
           skipped required check as passed.
     #>
@@ -708,14 +718,49 @@ function Get-PSCxSwallowedFailureFault {
     foreach ($l in $Line) {
         if ($l -match '^  ([\w-]+):') { $job = $Matches[1] }
         if ($job -eq $Aggregate -and $l -match '^    if:\s*always\(\)\s*(#.*)?$') { $always = $true }
-        if ($l -match '^\s+(- )?continue-on-error:') {
+        if ($l -match '^\s*#') { continue }
+        if ($l -match 'continue-on-error') {
             $faults.Add("The job '$job' has continue-on-error, so a failure in it counts as success.")
+        }
+        if ($l -cmatch '\bexclude\b') {
+            $faults.Add("The job '$job' has 'exclude', so a leg of its matrix can disappear while the job still counts as success.")
         }
     }
     if (-not $always) {
         $faults.Add("'$Aggregate' has no 'if: always()'. A failed job then skips it, and GitHub accepts a skipped required check as passed.")
     }
     return $faults.ToArray()
+}
+
+# The steps of ci.yml that may be skipped, and the exact condition each may have.
+$script:PSCxStepCondition = @{
+    'Cache downloaded PowerShell runtimes'                                     = "matrix.os == 'windows-latest' && steps.plan.outputs.compatibility == 'true'"
+    'PowerShell compatibility (every supported PowerShell, one leg per minor)' = "matrix.os == 'windows-latest' && steps.plan.outputs.compatibility == 'true'"
+    'Pester compatibility (every supported Pester, one leg per minor)'         = "steps.plan.outputs.compatibility == 'true'"
+    'Self-assess (PSMutant mutation testing, one part)'                        = "steps.plan.outputs.selfmutation == 'true'"
+}
+
+function Get-PSCxStepConditionFault {
+    # The steps that carry a condition nobody decided on. A skipped step leaves its job green, so a
+    # misspelled plan output, or an `if:` that keeps the tests off one operating system, shows nowhere.
+    #
+    # A condition on a JOB needs no rule: skipped, the job is not `success`, and the last job says so.
+    [OutputType([string[]])]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [AllowEmptyString()] [string[]]$Line,
+        [hashtable]$Allowed = $script:PSCxStepCondition
+    )
+    $step = ''
+    return [string[]]@(foreach ($l in $Line) {
+            # A new step forgets the last one's name, so an unnamed step cannot borrow its condition.
+            if ($l -match '^      - ') { $step = '' }
+            if ($l -match '^      (?:- |  )name:\s*(.+?)\s*$') { $step = $Matches[1] }
+            # Any spelling of the key at a step's own depth, or inside `- { ... }`.
+            if ($l -match '^      (?:- |  )\s*(?:\{.*)?["'']?\bif\b["'']?\s*:\s*(.*?)\s*$' -and ($step -eq '' -or $Allowed[$step] -cne $Matches[1])) {
+                "The step '$step' has the condition '$($Matches[1])', which tools/ReleaseDecisions.ps1 does not list for it. A skipped step leaves its job green."
+            }
+        })
 }
 
 function Get-PSCxMutationPartFault {

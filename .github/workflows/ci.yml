@@ -272,7 +272,7 @@ jobs:
   #
   # `needs` lists every other job, and if: always() is there because a failed job would otherwise SKIP
   # this one, which GitHub accepts as a passed required check. The script holds both, and refuses
-  # continue-on-error anywhere in this file.
+  # continue-on-error, a matrix leg that is left out, and a step condition it does not know.
   test:
     needs: [gates, mutation]
     if: always()

@@ -778,7 +778,7 @@ Describe 'Get-PSCxGatePlan' {
 
     It 'skips self-mutation, and only it, for a test file that covers nothing' {
         # The two gates read different things, so one plan answers each separately.
-        $p = Plan @('tests/GateDecisions.Tests.ps1', 'tools/Get-PSCxGatePlan.ps1')
+        $p = Plan @('tests/GateDecisions.Tests.ps1', 'tools/Test-PSCxPackage.ps1')
         Should-BeFalse -Actual $p.SelfMutation
         Should-BeFalse -Actual $p.Compatibility
         $p = Plan @('tests/Policy.Tests.ps1')
@@ -800,6 +800,12 @@ Describe 'Get-PSCxGatePlan' {
             Should-BeTrue -Actual (Plan @($f)).SelfMutation -Because $f
         }
         Should-BeTrue -Actual (Plan @('tools/ReleaseDecisions.ps1')).Compatibility
+    }
+
+    It 'runs both for the script that decides whether they run' {
+        $p = Plan @('tools/Get-PSCxGatePlan.ps1')
+        Should-BeTrue -Actual $p.SelfMutation
+        Should-BeTrue -Actual $p.Compatibility
     }
 
     It 'runs a gate for a path nobody listed' {

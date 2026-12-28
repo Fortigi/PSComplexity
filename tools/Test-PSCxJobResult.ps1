@@ -1,7 +1,7 @@
 # The last job of ci.yml: green only when every other job was. Branch protection and publish.yml read
 # this job's checks and no others, so whatever it lets through is merged and shipped.
 #
-# It reads ci.yml as well as the results. The unit tests hold the same two rules, but they run inside
+# It reads ci.yml as well as the results. The unit tests hold the same rules, but they run inside
 # a job, and an edit that hides that job's failure would hide theirs with it.
 [CmdletBinding()]
 param(
@@ -20,6 +20,7 @@ if ($NeedsJson) {
 foreach ($job in $result.Keys | Sort-Object) { Write-Output "${job}: $($result[$job])" }
 
 $line = @(Get-Content -LiteralPath $WorkflowFile)
-$faults = @(Get-PSCxJobResultFault -Result $result) + @(Get-PSCxUngatedJobFault -Line $line) + @(Get-PSCxSwallowedFailureFault -Line $line)
+$faults = @(Get-PSCxJobResultFault -Result $result) + @(Get-PSCxUngatedJobFault -Line $line) +
+@(Get-PSCxSwallowedFailureFault -Line $line) + @(Get-PSCxStepConditionFault -Line $line)
 if ($faults) { throw ($faults -join [Environment]::NewLine) }
 Write-Output 'Every job succeeded.'
