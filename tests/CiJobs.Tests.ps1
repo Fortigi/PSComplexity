@@ -68,7 +68,55 @@ Describe 'Get-PSCxUngatedJobFault' {
     }
 }
 
+Describe 'needs written over several lines' {
+    BeforeAll { $script:one = '    needs: [gates, mutation]' }
+
+    It 'is read when it is <Form>' -ForEach @(
+        @{ Form = 'a list'; To = '    needs:', '      - gates', '      # why', '      - mutation # and this' }
+        @{ Form = 'a list under the key itself'; To = '    needs:', '    - gates', '    - "mutation"' }
+        @{ Form = 'in brackets'; To = '    needs: [gates,', '      mutation]' }
+    ) {
+        @(Get-PSCxUngatedJobFault -Line (Edited -Find $script:one -Replace $To)) -join ' ' | Should-Be ''
+        # And still names what is missing: here the last of the two.
+        $short = @($To) -replace 'mutation', 'gates'
+        @(Get-PSCxUngatedJobFault -Line (Edited -Find $script:one -Replace $short)) -join ' ' | Should-BeLikeString "*does not wait for the job 'mutation'*"
+    }
+
+    It 'does not take a job named only in a comment, or on the next key, for one it waits for' {
+        $to = '    needs: [gates] # not mutation', '    name: mutation'
+        @(Get-PSCxUngatedJobFault -Line (Edited -Find $script:one -Replace $to)) -join ' ' | Should-BeLikeString "*does not wait for the job 'mutation'*"
+    }
+}
+
 Describe 'Get-PSCxSwallowedFailureFault' {
+    It 'accepts the words where they are no key: <_>' -ForEach @(
+        '      - run: ./tool.ps1 -exclude x'
+        '      - name: Files to exclude from continue-on-error'
+        '      - uses: x # exclude nothing, no continue-on-error'
+        "      - run: |`n          exclude: x`n`n          continue-on-error: true"
+        "      - shell: pwsh`n        run: >-`n          exclude: x"
+    ) {
+        $f = @(Get-PSCxSwallowedFailureFault -Line (Edited -Find '      - *modules' -Replace (@('      - *modules') + ($_ -split "`n")) -From '  mutation:'))
+        $f -join ' ' | Should-Be ''
+    }
+
+    It 'still sees a key that follows a block of text' {
+        # The key stands no deeper than `run`, so the text has ended.
+        $add = '      - run: |', '          exit 1', '        continue-on-error: true'
+        $f = @(Get-PSCxSwallowedFailureFault -Line (Edited -Find '      - *modules' -Replace $add -From '  mutation:'))
+        $f.Count | Should-Be 1
+    }
+
+    It 'accepts the last job''s condition in ${{ }}' {
+        @(Get-PSCxSwallowedFailureFault -Line (Edited -Find '    if: always()' -Replace '    if: ${{ always() }} # why')) -join ' ' | Should-Be ''
+    }
+
+    It 'catches legs that all run on one system' {
+        $f = @(Get-PSCxSwallowedFailureFault -Line (Edited -Find '    runs-on: ${{ matrix.os }}' -Replace '    runs-on: ubuntu-latest'))
+        $f.Count | Should-Be 1
+        $f[0] | Should-BeLikeString "The job 'gates' has an os matrix but*"
+    }
+
     It 'catches continue-on-error on <Where>' -ForEach @(
         @{ Where = 'a job'; Job = 'mutation'; Find = '  mutation:'; Add = '    continue-on-error: true' }
         @{ Where = 'a named step'; Job = 'mutation'; Find = '      - *modules'; Add = '      - name: x', '        continue-on-error: true'; From = '  mutation:' }
@@ -104,7 +152,7 @@ Describe 'Get-PSCxSwallowedFailureFault' {
 
 Describe 'Get-PSCxStepConditionFault' {
     It 'catches <Case>' -ForEach @(
-        @{ Case = 'a misspelled plan output'; Find = "        if: steps.plan.outputs.selfmutation == 'true'"; Replace = @("        if: steps.plan.outputs.selfmutations == 'true'"); Step = 'Self-assess*' }
+        @{ Case = 'a misspelled plan output'; Find = "        if: steps.plan.outputs.selfmutation != 'false'"; Replace = @("        if: steps.plan.outputs.selfmutations == 'true'"); Step = 'Self-assess*' }
         @{ Case = 'tests kept off Windows'; Find = '      - name: Tests (reference scores + self-complexity gate)'; Step = 'Tests (reference*'
             Replace = @('      - name: Tests (reference scores + self-complexity gate)', "        if: matrix.os == 'ubuntu-latest'")
         }
@@ -120,6 +168,12 @@ Describe 'Get-PSCxStepConditionFault' {
         $f[0] | Should-BeLikeString "The step '$Step' has the condition*"
     }
 
+    It 'accepts a listed condition in ${{ }}, and says where to list a new one' {
+        $if = "        if: steps.plan.outputs.selfmutation != 'false'"
+        @(Get-PSCxStepConditionFault -Line (Edited -Find $if -Replace "        if: `${{ steps.plan.outputs.selfmutation != 'false' }}")) -join ' ' | Should-Be ''
+        @(Get-PSCxStepConditionFault -Line (Edited -Find $if -Replace '        if: success()')) -join ' ' | Should-BeLikeString '*put it in $script:PSCxStepCondition*'
+    }
+
     It 'lists only steps ci.yml has, each with its condition' {
         # With nothing allowed every condition is named, which also shows that they are all read.
         $f = @(Get-PSCxStepConditionFault -Line $script:ciLine -Allowed @{})
@@ -128,11 +182,47 @@ Describe 'Get-PSCxStepConditionFault' {
     }
 }
 
+Describe 'Get-PSCxStepFault' {
+    It 'catches a plan step <Case>, in every job that uses it' -ForEach @(
+        @{ Case = 'without its id'; To = @() }
+        @{ Case = 'with another id'; To = @('        id: gateplan') }
+    ) {
+        # The outputs are then empty, and the plan decides nothing.
+        $f = @(Get-PSCxStepFault -Line (Edited -Find '        id: plan' -Replace $To))
+        $f.Count | Should-Be 4
+        @($f | Where-Object { $_ -like "*reads steps.plan, but no earlier step of the job 'gates'*" }).Count | Should-Be 3
+        @($f | Where-Object { $_ -like "*reads steps.plan, but no earlier step of the job 'mutation'*" }).Count | Should-Be 1
+    }
+
+    It 'catches a plan that runs after the step that reads it' {
+        $moved = @(Edited -Find '      - *plan' -From '  mutation:') + '      - *plan'
+        # The alias now stands in the last job, so the mutation job has lost it as well.
+        $f = @(Get-PSCxStepFault -Line $moved)
+        $f.Count | Should-Be 2
+        $f[0] | Should-BeLikeString "The job 'mutation' has no step 'Gate plan*"
+        $f[1] | Should-BeLikeString "*no earlier step of the job 'mutation'*"
+    }
+
+    It 'catches the deleted step <_>' -ForEach 'Tests (reference scores + self-complexity gate)', 'Self-assess (PSMutant mutation testing, one part)' {
+        $f = @(Get-PSCxStepFault -Line (Edited -Find "      - name: $_" -Replace '      - name: Something else'))
+        $f.Count | Should-Be 1
+        $f[0] | Should-BeLikeString "The job '*' has no step '$_'*"
+    }
+
+    It 'requires every step that can fail a job' {
+        # A new gate is not protected until it is listed. Only the steps that set the tools up are
+        # left out: without one of those, a later step fails.
+        $setup = 'Load pinned versions', 'Cache pinned PowerShell modules', 'Install pinned modules', 'Cache downloaded PowerShell runtimes'
+        foreach ($job in 'gates', 'mutation', 'test') {
+            $names = @(Get-PSCxWorkflowStep -Line $script:ciLine | Where-Object { $_.Job -eq $job -and $_.Name -and $_.Name -notin $setup } | ForEach-Object Name)
+            ($names -join "`n") | Should-Be ($script:PSCxRequiredStep[$job] -join "`n")
+        }
+    }
+}
+
 Describe 'ci.yml as shipped' {
     It 'lets no failure past its last job' {
-        @(Get-PSCxUngatedJobFault -Line $script:ciLine) -join "`n" | Should-Be ''
-        @(Get-PSCxSwallowedFailureFault -Line $script:ciLine) -join "`n" | Should-Be ''
-        @(Get-PSCxStepConditionFault -Line $script:ciLine) -join "`n" | Should-Be ''
+        @(Get-PSCxHiddenFailureFault -Line $script:ciLine) -join "`n" | Should-Be ''
     }
 
     It 'reports under the two names branch protection and publish.yml wait for' {
