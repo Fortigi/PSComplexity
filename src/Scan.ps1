@@ -767,10 +767,6 @@ function Get-PSCxFileScan {
     $errors = $null
     $tokens = $null
     $ast = [System.Management.Automation.Language.Parser]::ParseFile($File, [ref]$tokens, [ref]$errors)
-    # The per-node answer tables are for THIS file. Keyed by node reference they can never answer
-    # wrongly across parses, so this is about memory rather than correctness: without it a gate
-    # over a large tree holds every node of every file it has seen.
-    Clear-PSCxAstCache
     # Relative to where the caller is standing, which for a repo-scoped run is the repo. Not a
     # parameter: a root nobody passes is a root nobody gets wrong. Resolved for BOTH arms, so a
     # skipped file is named the same way a measured one is.
@@ -794,8 +790,6 @@ function Get-PSCxParsedScan {
     # One parsed file's measurement: the units, the ones a diff changed, and the acceptances its
     # code declares. Apart from the parse so the editor rule (#163) measures a buffer that is not on
     # disk exactly as the gate measures a file -- the two cannot disagree about a score.
-    #
-    # The caller has cleared the per-node caches for this tree, as Get-PSCxFileScan does.
     [OutputType([pscustomobject])]
     [CmdletBinding()]
     param(
@@ -807,15 +801,17 @@ function Get-PSCxParsedScan {
         [switch]$Detailed
     )
 
+    # Everything the metrics look up about this file, and it goes when this function returns.
+    $index = Get-PSCxFileIndex -Ast $Ast
     # ONCE, shared: this table gives the line numbers and is handed to each metric map, rather
     # than each building its own against the same AST.
-    $lines = Get-PSCxUnitTable -Ast $ast
+    $lines = Get-PSCxUnitTable -Index $index
     # Each row set collected ONCE, here, and projected into whatever the run needs. The cognitive
     # rows are needed twice -- summed into the map, and grouped per unit for -Detailed -- and
     # collecting them inside each map meant -Detailed walked the tree a second time for rows that
     # already existed.
-    $cyc = Get-PSCxCyclomaticMap -Row @(Get-PSCxCyclomaticRow -Ast $ast) -UnitTable $lines
-    $cogRows = @(Get-PSCxCognitiveRow -Ast $ast)
+    $cyc = Get-PSCxCyclomaticMap -Row @(Get-PSCxCyclomaticRow -Index $index) -UnitTable $lines
+    $cogRows = @(Get-PSCxCognitiveRow -Index $index)
     $cog = Get-PSCxCognitiveMap -Row $cogRows -UnitTable $lines
     # Source order, not hashtable order. .NET enumerates a hashtable by bucket layout, which is
     # neither insertion nor line order and is not required to be stable -- so two runs over one
@@ -839,13 +835,13 @@ function Get-PSCxParsedScan {
         $byUnit = Get-PSCxContributionMap -Row $cogRows
         # Information only, and only when asked for (#166): one pass over the tokens the parse
         # already produced, attributed to the same units the scores are.
-        $loc = Get-PSCxLinesOfCodeMap -Token $Token -Span (Get-PSCxUnitSpan -Ast $ast)
+        $loc = Get-PSCxLinesOfCodeMap -Token $Token -Span (Get-PSCxUnitSpan -Index $index)
     }
     # The units a diff changed (#168): every unit is still measured, because the policy checks
     # acceptances and baseline entries against the whole file, but only these are gated.
     $changed = $null
     # Wrapped, because no unit changed is an empty answer and unrolled it would read as no filter.
-    if ($null -ne $Hunk) { $changed = @(Get-PSCxChangedUnit -Span (Get-PSCxUnitSpan -Ast $ast) -Hunk $Hunk) }
+    if ($null -ne $Hunk) { $changed = @(Get-PSCxChangedUnit -Span (Get-PSCxUnitSpan -Index $index) -Hunk $Hunk) }
     $selected = [System.Collections.Generic.List[object]]::new()
     $units = foreach ($k in $ordered) {
         # Two traps stacked here, and the empty list has to survive BOTH.

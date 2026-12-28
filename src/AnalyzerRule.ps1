@@ -35,7 +35,6 @@ function Get-PSCxRuleFinding {
     # An unsaved buffer has no path, so its units are filed under a name no file can have and no
     # acceptance or baseline entry can match.
     $relative = $file ? (Get-PSCxRelativePath -Path $file -Root $root -PathComparison $pathComparison) : '<untitled>'
-    Clear-PSCxAstCache
     $scan = Get-PSCxParsedScan -Ast $parsed -Token @($tokens) -File $relative
     $units = @($scan.Units)
     $fileCeiling = Get-PSCxFileCeiling -Unit $units -Override $policy.Overrides -MaxCyclomatic $policy.MaxCyclomatic `

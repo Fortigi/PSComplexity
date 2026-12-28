@@ -8,8 +8,7 @@ BeforeAll {
     function script:Get-Loc { param([string]$Code)
         $tokens = $null
         $ast = [System.Management.Automation.Language.Parser]::ParseInput($Code, [ref]$tokens, [ref]$null)
-        Clear-PSCxAstCache
-        $map = Get-PSCxLinesOfCodeMap -Token @($tokens) -Span (Get-PSCxUnitSpan -Ast $ast)
+        $map = Get-PSCxLinesOfCodeMap -Token @($tokens) -Span (Get-PSCxUnitSpan -Index (Get-PSCxFileIndex -Ast $ast))
         # Keyed by the unit's internal key, which carries an @offset; the published name drops it.
         $out = @{}
         foreach ($k in $map.Keys) { $out[($k -replace '@\d+$', '')] = $map[$k] }
