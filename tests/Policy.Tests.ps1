@@ -565,8 +565,7 @@ Describe 'Get-PSCxBaselineDocument' {
     }
 
     It 'orders entries by file then unit' {
-        # Joined and compared as a string, because Should-BeCollection ignores order and would
-        # pass against the reshuffle this ordering exists to prevent.
+        # Joined and compared as a string: a reshuffle is what this ordering exists to prevent.
         $units = @((Unit -File 'src/B.ps1' -Name 'Zeta'), (Unit -File 'src/A.ps1' -Name 'Beta'),
             (Unit -File 'src/A.ps1' -Name 'Alpha'))
         $doc = Get-PSCxBaselineDocument -PathComparison $script:PathCmp -Unit $units -Accept @() -MaxCyclomatic 15 -MaxCognitive 15 `

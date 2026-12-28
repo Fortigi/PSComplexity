@@ -666,7 +666,7 @@ Describe 'Get-PSCxScan -ChangedDiff (#168)' {
         # Line 2 of flat.ps1 is `$top = 1`: the script body's, not Get-Flat's.
         $scan = Get-PSCxScan -Path @($script:work) -Recurse -ChangedDiff (FlatDiff '@@ -2 +2 @@')
         @($scan.Units | ForEach-Object Unit) | Should-BeCollection @('<script-body>')
-        @($scan.Measured | ForEach-Object Unit) | Should-BeCollection @('Get-Flat', '<script-body>')
+        @($scan.Measured | ForEach-Object Unit) | Should-BeCollection @('Get-Flat', '<script-body>') -IgnoreOrder
         @($scan.Units.File | Select-Object -Unique) | Should-BeCollection @($scan.Measured[0].File)
     }
 
