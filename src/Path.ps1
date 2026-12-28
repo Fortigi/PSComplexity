@@ -115,7 +115,7 @@ function Get-PSCxLinkTarget {
     if ($attributes -eq -1 -or -not ($attributes -band [int][System.IO.FileAttributes]::ReparsePoint)) { return }
     # Target rather than .NET's ResolveLinkTarget, which PowerShell 7.0 and 7.1 do not have. Empty for
     # a reparse point that is no link, such as a file kept in the cloud.
-    return [string]@((Get-Item -LiteralPath $Path -Force).Target)[0]
+    return [string](Get-Item -LiteralPath $Path -Force).Target
 }
 
 function Get-PSCxRealPath {

@@ -1134,6 +1134,14 @@ Describe 'a changed file under a given path that was not read (#240)' {
         $unread.Count | Should-Be 0
     }
 
+    It 'looks for links only when a change was missed, because that walks the directories again' {
+        Mock Get-PSCxReachableDirectory { }
+        (Unread './src' 'src/top.ps1').Count | Should-Be 0
+        Should-NotInvoke Get-PSCxReachableDirectory
+        [void](Unread './src' 'src/top.ps1', 'src/sub/b.ps1')
+        Should-Invoke Get-PSCxReachableDirectory -Times 1 -Exactly
+    }
+
     It 'lists nothing for a whole-tree run' {
         $scan = Get-PSCxScan -Path @(Join-Path $script:unread 'src')
         $scan.UnreadChange -is [array] | Should-BeTrue
