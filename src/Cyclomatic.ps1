@@ -15,12 +15,12 @@ function Get-PSCxCycClauseRow {
     # decision -- so Clauses.Count is the count, not Clauses.Count + 1.
     [OutputType([pscustomobject])]
     [CmdletBinding()]
-    param([Parameter(Mandatory)] $Ast)
-    foreach ($n in (Get-PSCxNodeByTypeName -Ast $Ast -TypeName 'IfStatementAst')) {
-        [pscustomobject]@{ Key = Get-PSCxUnitKey -Node $n; Construct = 'clause'; Line = $n.Extent.StartLineNumber; Amount = $n.Clauses.Count }
+    param([Parameter(Mandatory)] $Index)
+    foreach ($n in (Get-PSCxNodeByTypeName -Index $Index -TypeName 'IfStatementAst')) {
+        [pscustomobject]@{ Key = Get-PSCxUnitKey -Index $Index -Node $n; Construct = 'clause'; Line = $n.Extent.StartLineNumber; Amount = $n.Clauses.Count }
     }
-    foreach ($n in (Get-PSCxNodeByTypeName -Ast $Ast -TypeName 'SwitchStatementAst')) {
-        [pscustomobject]@{ Key = Get-PSCxUnitKey -Node $n; Construct = 'clause'; Line = $n.Extent.StartLineNumber; Amount = $n.Clauses.Count }
+    foreach ($n in (Get-PSCxNodeByTypeName -Index $Index -TypeName 'SwitchStatementAst')) {
+        [pscustomobject]@{ Key = Get-PSCxUnitKey -Index $Index -Node $n; Construct = 'clause'; Line = $n.Extent.StartLineNumber; Amount = $n.Clauses.Count }
     }
 }
 
@@ -28,13 +28,13 @@ function Get-PSCxCycBlockRow {
     # Loops, catch and trap: one decision each.
     [OutputType([pscustomobject])]
     [CmdletBinding()]
-    param([Parameter(Mandatory)] $Ast)
+    param([Parameter(Mandatory)] $Index)
     # One bucket read per type instead of one full traversal per type -- this loop alone walked
     # the whole tree seven times. The closure the predicate needed is gone with the predicate: a
     # bucket name is a value, not a variable resolved at call time.
     foreach ($tn in 'ForEachStatementAst', 'ForStatementAst', 'WhileStatementAst', 'DoWhileStatementAst', 'DoUntilStatementAst', 'CatchClauseAst', 'TrapStatementAst') {
-        foreach ($n in (Get-PSCxNodeByTypeName -Ast $Ast -TypeName $tn)) {
-            [pscustomobject]@{ Key = Get-PSCxUnitKey -Node $n; Construct = 'block'; Line = $n.Extent.StartLineNumber; Amount = 1 }
+        foreach ($n in (Get-PSCxNodeByTypeName -Index $Index -TypeName $tn)) {
+            [pscustomobject]@{ Key = Get-PSCxUnitKey -Index $Index -Node $n; Construct = 'block'; Line = $n.Extent.StartLineNumber; Amount = 1 }
         }
     }
 }
@@ -44,9 +44,9 @@ function Get-PSCxCycFlowCommandRow {
     # decision each, exactly as the keyword loop and conditional they stand in for.
     [OutputType([pscustomobject])]
     [CmdletBinding()]
-    param([Parameter(Mandatory)] $Ast)
-    foreach ($n in (Get-PSCxFlowNode -Ast $Ast)) {
-        [pscustomobject]@{ Key = Get-PSCxUnitKey -Node $n; Construct = 'flow-command'; Line = $n.Extent.StartLineNumber; Amount = 1 }
+    param([Parameter(Mandatory)] $Index)
+    foreach ($n in (Get-PSCxFlowNode -Index $Index)) {
+        [pscustomobject]@{ Key = Get-PSCxUnitKey -Index $Index -Node $n; Construct = 'flow-command'; Line = $n.Extent.StartLineNumber; Amount = 1 }
     }
 }
 
@@ -58,18 +58,18 @@ function Get-PSCxCycOperatorRow {
     # choose between two values on a null test.
     [OutputType([pscustomobject])]
     [CmdletBinding()]
-    param([Parameter(Mandatory)] $Ast)
-    foreach ($n in (Get-PSCxNodeByTypeName -Ast $Ast -TypeName 'PipelineChainAst')) {
-        [pscustomobject]@{ Key = Get-PSCxUnitKey -Node $n; Construct = 'operator'; Line = $n.Extent.StartLineNumber; Amount = 1 }
+    param([Parameter(Mandatory)] $Index)
+    foreach ($n in (Get-PSCxNodeByTypeName -Index $Index -TypeName 'PipelineChainAst')) {
+        [pscustomobject]@{ Key = Get-PSCxUnitKey -Index $Index -Node $n; Construct = 'operator'; Line = $n.Extent.StartLineNumber; Amount = 1 }
     }
-    foreach ($n in (Get-PSCxNodeByTypeName -Ast $Ast -TypeName 'TernaryExpressionAst')) {
-        [pscustomobject]@{ Key = Get-PSCxUnitKey -Node $n; Construct = 'operator'; Line = $n.Extent.StartLineNumber; Amount = 1 }
+    foreach ($n in (Get-PSCxNodeByTypeName -Index $Index -TypeName 'TernaryExpressionAst')) {
+        [pscustomobject]@{ Key = Get-PSCxUnitKey -Index $Index -Node $n; Construct = 'operator'; Line = $n.Extent.StartLineNumber; Amount = 1 }
     }
-    foreach ($n in (Get-PSCxNodeByTypeName -Ast $Ast -TypeName 'BinaryExpressionAst')) {
-        if ($n.Operator -in 'And', 'Or', 'QuestionQuestion') { [pscustomobject]@{ Key = Get-PSCxUnitKey -Node $n; Construct = 'operator'; Line = $n.Extent.StartLineNumber; Amount = 1 } }
+    foreach ($n in (Get-PSCxNodeByTypeName -Index $Index -TypeName 'BinaryExpressionAst')) {
+        if ($n.Operator -in 'And', 'Or', 'QuestionQuestion') { [pscustomobject]@{ Key = Get-PSCxUnitKey -Index $Index -Node $n; Construct = 'operator'; Line = $n.Extent.StartLineNumber; Amount = 1 } }
     }
-    foreach ($n in (Get-PSCxNodeByTypeName -Ast $Ast -TypeName 'AssignmentStatementAst')) {
-        if ($n.Operator -eq 'QuestionQuestionEquals') { [pscustomobject]@{ Key = Get-PSCxUnitKey -Node $n; Construct = 'operator'; Line = $n.Extent.StartLineNumber; Amount = 1 } }
+    foreach ($n in (Get-PSCxNodeByTypeName -Index $Index -TypeName 'AssignmentStatementAst')) {
+        if ($n.Operator -eq 'QuestionQuestionEquals') { [pscustomobject]@{ Key = Get-PSCxUnitKey -Index $Index -Node $n; Construct = 'operator'; Line = $n.Extent.StartLineNumber; Amount = 1 } }
     }
 }
 
@@ -79,9 +79,9 @@ function Get-PSCxCyclomaticRow {
     # new entry in one, never another loop in a function that already has eight.
     [OutputType([pscustomobject])]
     [CmdletBinding()]
-    param([Parameter(Mandatory)] $Ast)
-    @(Get-PSCxCycClauseRow -Ast $Ast) + @(Get-PSCxCycBlockRow -Ast $Ast) +
-    @(Get-PSCxCycFlowCommandRow -Ast $Ast) + @(Get-PSCxCycOperatorRow -Ast $Ast)
+    param([Parameter(Mandatory)] $Index)
+    @(Get-PSCxCycClauseRow -Index $Index) + @(Get-PSCxCycBlockRow -Index $Index) +
+    @(Get-PSCxCycFlowCommandRow -Index $Index) + @(Get-PSCxCycOperatorRow -Index $Index)
 }
 
 function Get-PSCxCyclomaticMap {
