@@ -42,10 +42,10 @@ function Get-PSCxCogIfRow {
     # extent for the `else` keyword itself -- and `} else {` puts the two on one line.
     [OutputType([pscustomobject])]
     [CmdletBinding()]
-    param([Parameter(Mandatory)] $Ast)
-    foreach ($n in (Get-PSCxNodeByTypeName -Ast $Ast -TypeName 'IfStatementAst')) {
-        $key = Get-PSCxUnitKey -Node $n
-        [pscustomobject]@{ Key = $key; Construct = 'if'; Line = $n.Extent.StartLineNumber; Column = $n.Extent.StartColumnNumber; Amount = 1 + (Get-PSCxNesting -Node $n) }
+    param([Parameter(Mandatory)] $Index)
+    foreach ($n in (Get-PSCxNodeByTypeName -Index $Index -TypeName 'IfStatementAst')) {
+        $key = Get-PSCxUnitKey -Index $Index -Node $n
+        [pscustomobject]@{ Key = $key; Construct = 'if'; Line = $n.Extent.StartLineNumber; Column = $n.Extent.StartColumnNumber; Amount = 1 + (Get-PSCxNesting -Index $Index -Node $n) }
         # Clauses[0] is the if itself.
         for ($i = 1; $i -lt $n.Clauses.Count; $i++) {
             [pscustomobject]@{ Key = $key; Construct = 'elseif'; Line = $n.Clauses[$i].Item1.Extent.StartLineNumber; Column = $n.Clauses[$i].Item1.Extent.StartColumnNumber; Amount = 1 }
@@ -60,12 +60,12 @@ function Get-PSCxCogBlockRow {
     # switch / loops / catch / trap: one increment + nesting (switch is not per-case).
     [OutputType([pscustomobject])]
     [CmdletBinding()]
-    param([Parameter(Mandatory)] $Ast)
+    param([Parameter(Mandatory)] $Index)
     # Eight bucket reads where there were eight whole-tree traversals -- the single largest
     # repeated walk in the module.
     foreach ($tn in 'SwitchStatementAst', 'ForEachStatementAst', 'ForStatementAst', 'WhileStatementAst', 'DoWhileStatementAst', 'DoUntilStatementAst', 'CatchClauseAst', 'TrapStatementAst') {
-        foreach ($n in (Get-PSCxNodeByTypeName -Ast $Ast -TypeName $tn)) {
-            [pscustomobject]@{ Key = Get-PSCxUnitKey -Node $n; Construct = 'block'; Line = $n.Extent.StartLineNumber; Column = $n.Extent.StartColumnNumber; Amount = 1 + (Get-PSCxNesting -Node $n) }
+        foreach ($n in (Get-PSCxNodeByTypeName -Index $Index -TypeName $tn)) {
+            [pscustomobject]@{ Key = Get-PSCxUnitKey -Index $Index -Node $n; Construct = 'block'; Line = $n.Extent.StartLineNumber; Column = $n.Extent.StartColumnNumber; Amount = 1 + (Get-PSCxNesting -Index $Index -Node $n) }
         }
     }
 }
@@ -73,9 +73,9 @@ function Get-PSCxCogBlockRow {
 function Get-PSCxCogTernaryRow {
     [OutputType([pscustomobject])]
     [CmdletBinding()]
-    param([Parameter(Mandatory)] $Ast)
-    foreach ($n in (Get-PSCxNodeByTypeName -Ast $Ast -TypeName 'TernaryExpressionAst')) {
-        [pscustomobject]@{ Key = Get-PSCxUnitKey -Node $n; Construct = 'ternary'; Line = $n.Extent.StartLineNumber; Column = $n.Extent.StartColumnNumber; Amount = 1 + (Get-PSCxNesting -Node $n) }
+    param([Parameter(Mandatory)] $Index)
+    foreach ($n in (Get-PSCxNodeByTypeName -Index $Index -TypeName 'TernaryExpressionAst')) {
+        [pscustomobject]@{ Key = Get-PSCxUnitKey -Index $Index -Node $n; Construct = 'ternary'; Line = $n.Extent.StartLineNumber; Column = $n.Extent.StartColumnNumber; Amount = 1 + (Get-PSCxNesting -Index $Index -Node $n) }
     }
 }
 
@@ -86,9 +86,9 @@ function Get-PSCxCogFlowCommandRow {
     # written this way now costs the same as the keyword form rather than less.
     [OutputType([pscustomobject])]
     [CmdletBinding()]
-    param([Parameter(Mandatory)] $Ast)
-    foreach ($n in (Get-PSCxFlowNode -Ast $Ast)) {
-        [pscustomobject]@{ Key = Get-PSCxUnitKey -Node $n; Construct = 'flow-command'; Line = $n.Extent.StartLineNumber; Column = $n.Extent.StartColumnNumber; Amount = 1 + (Get-PSCxNesting -Node $n) }
+    param([Parameter(Mandatory)] $Index)
+    foreach ($n in (Get-PSCxFlowNode -Index $Index)) {
+        [pscustomobject]@{ Key = Get-PSCxUnitKey -Index $Index -Node $n; Construct = 'flow-command'; Line = $n.Extent.StartLineNumber; Column = $n.Extent.StartColumnNumber; Amount = 1 + (Get-PSCxNesting -Index $Index -Node $n) }
     }
 }
 
@@ -97,15 +97,15 @@ function Get-PSCxCogNullCoalesceRow {
     # conditional shorthand they are -- the same treatment the ternary already gets.
     [OutputType([pscustomobject])]
     [CmdletBinding()]
-    param([Parameter(Mandatory)] $Ast)
-    foreach ($n in (Get-PSCxNodeByTypeName -Ast $Ast -TypeName 'BinaryExpressionAst')) {
+    param([Parameter(Mandatory)] $Index)
+    foreach ($n in (Get-PSCxNodeByTypeName -Index $Index -TypeName 'BinaryExpressionAst')) {
         if ($n.Operator -eq 'QuestionQuestion') {
-            [pscustomobject]@{ Key = Get-PSCxUnitKey -Node $n; Construct = 'null-coalesce'; Line = $n.Extent.StartLineNumber; Column = $n.Extent.StartColumnNumber; Amount = 1 + (Get-PSCxNesting -Node $n) }
+            [pscustomobject]@{ Key = Get-PSCxUnitKey -Index $Index -Node $n; Construct = 'null-coalesce'; Line = $n.Extent.StartLineNumber; Column = $n.Extent.StartColumnNumber; Amount = 1 + (Get-PSCxNesting -Index $Index -Node $n) }
         }
     }
-    foreach ($n in (Get-PSCxNodeByTypeName -Ast $Ast -TypeName 'AssignmentStatementAst')) {
+    foreach ($n in (Get-PSCxNodeByTypeName -Index $Index -TypeName 'AssignmentStatementAst')) {
         if ($n.Operator -eq 'QuestionQuestionEquals') {
-            [pscustomobject]@{ Key = Get-PSCxUnitKey -Node $n; Construct = 'null-coalesce'; Line = $n.Extent.StartLineNumber; Column = $n.Extent.StartColumnNumber; Amount = 1 + (Get-PSCxNesting -Node $n) }
+            [pscustomobject]@{ Key = Get-PSCxUnitKey -Index $Index -Node $n; Construct = 'null-coalesce'; Line = $n.Extent.StartLineNumber; Column = $n.Extent.StartColumnNumber; Amount = 1 + (Get-PSCxNesting -Index $Index -Node $n) }
         }
     }
 }
@@ -117,11 +117,11 @@ function Get-PSCxCogPipelineChainRow {
     # mirrors, which is the inverse of the bug this exists to fix.
     [OutputType([pscustomobject])]
     [CmdletBinding()]
-    param([Parameter(Mandatory)] $Ast)
-    foreach ($n in (Get-PSCxNodeByTypeName -Ast $Ast -TypeName 'PipelineChainAst')) {
+    param([Parameter(Mandatory)] $Index)
+    foreach ($n in (Get-PSCxNodeByTypeName -Index $Index -TypeName 'PipelineChainAst')) {
         if ($n.Parent -isnot [System.Management.Automation.Language.PipelineChainAst] -or
             $n.Parent.Operator -ne $n.Operator) {
-            [pscustomobject]@{ Key = Get-PSCxUnitKey -Node $n; Construct = 'pipeline-chain'; Line = $n.Extent.StartLineNumber; Column = $n.Extent.StartColumnNumber; Amount = 1 }
+            [pscustomobject]@{ Key = Get-PSCxUnitKey -Index $Index -Node $n; Construct = 'pipeline-chain'; Line = $n.Extent.StartLineNumber; Column = $n.Extent.StartColumnNumber; Amount = 1 }
         }
     }
 }
@@ -130,9 +130,9 @@ function Get-PSCxCogBooleanRow {
     # +1 per maximal run of a logical operator; no nesting bonus.
     [OutputType([pscustomobject])]
     [CmdletBinding()]
-    param([Parameter(Mandatory)] $Ast)
-    foreach ($n in (Get-PSCxNodeByTypeName -Ast $Ast -TypeName 'BinaryExpressionAst')) {
-        if (Test-PSCxLogicalRunStart -Node $n) { [pscustomobject]@{ Key = Get-PSCxUnitKey -Node $n; Construct = 'boolean-run'; Line = $n.Extent.StartLineNumber; Column = $n.Extent.StartColumnNumber; Amount = 1 } }
+    param([Parameter(Mandatory)] $Index)
+    foreach ($n in (Get-PSCxNodeByTypeName -Index $Index -TypeName 'BinaryExpressionAst')) {
+        if (Test-PSCxLogicalRunStart -Node $n) { [pscustomobject]@{ Key = Get-PSCxUnitKey -Index $Index -Node $n; Construct = 'boolean-run'; Line = $n.Extent.StartLineNumber; Column = $n.Extent.StartColumnNumber; Amount = 1 } }
     }
 }
 
@@ -140,12 +140,12 @@ function Get-PSCxCogJumpRow {
     # labelled break / continue: +1.
     [OutputType([pscustomobject])]
     [CmdletBinding()]
-    param([Parameter(Mandatory)] $Ast)
+    param([Parameter(Mandatory)] $Index)
     # ONE query over both types, not two loops: the original was a single FindAll and returned
     # break and continue interleaved in document order. Two bucket reads end-to-end would group
     # them by type, which -Detailed publishes and a reader reads top to bottom.
-    foreach ($n in (Get-PSCxNodeByKind -Ast $Ast -Type ([System.Management.Automation.Language.BreakStatementAst], [System.Management.Automation.Language.ContinueStatementAst]))) {
-        if ($n.Label) { [pscustomobject]@{ Key = Get-PSCxUnitKey -Node $n; Construct = 'labelled-jump'; Line = $n.Extent.StartLineNumber; Column = $n.Extent.StartColumnNumber; Amount = 1 } }
+    foreach ($n in (Get-PSCxNodeByKind -Index $Index -Type ([System.Management.Automation.Language.BreakStatementAst], [System.Management.Automation.Language.ContinueStatementAst]))) {
+        if ($n.Label) { [pscustomobject]@{ Key = Get-PSCxUnitKey -Index $Index -Node $n; Construct = 'labelled-jump'; Line = $n.Extent.StartLineNumber; Column = $n.Extent.StartColumnNumber; Amount = 1 } }
     }
 }
 
@@ -153,9 +153,9 @@ function Get-PSCxCogRecursionRow {
     # direct recursion: +1 per call to the enclosing function.
     [OutputType([pscustomobject])]
     [CmdletBinding()]
-    param([Parameter(Mandatory)] $Ast)
-    foreach ($n in (Get-PSCxSelfCallCandidate -Ast $Ast)) {
-        if (Test-PSCxSelfCall -Node $n) { [pscustomobject]@{ Key = Get-PSCxUnitKey -Node $n; Construct = 'recursion'; Line = $n.Extent.StartLineNumber; Column = $n.Extent.StartColumnNumber; Amount = 1 } }
+    param([Parameter(Mandatory)] $Index)
+    foreach ($n in (Get-PSCxSelfCallCandidate -Index $Index)) {
+        if (Test-PSCxSelfCall -Index $Index -Node $n) { [pscustomobject]@{ Key = Get-PSCxUnitKey -Index $Index -Node $n; Construct = 'recursion'; Line = $n.Extent.StartLineNumber; Column = $n.Extent.StartColumnNumber; Amount = 1 } }
     }
 }
 
@@ -179,15 +179,15 @@ function Get-PSCxCogMethodRecursionRow {
     # cannot recurse by bare command name, so Get-PSCxCogRecursionRow never sees it.
     [OutputType([pscustomobject])]
     [CmdletBinding()]
-    param([Parameter(Mandatory)] $Ast)
+    param([Parameter(Mandatory)] $Index)
     # ByKind, not an exact-name lookup: BaseCtorInvokeMemberExpressionAst derives from this type,
     # so `: base()` chaining reaches the original -is test and must keep reaching this one.
-    foreach ($n in (Get-PSCxNodeByKind -Ast $Ast -Type ([System.Management.Automation.Language.InvokeMemberExpressionAst]))) {
-        $method = Get-PSCxEnclosingMethod -Node $n
+    foreach ($n in (Get-PSCxNodeByKind -Index $Index -Type ([System.Management.Automation.Language.InvokeMemberExpressionAst]))) {
+        $method = Get-PSCxEnclosingMethod -Index $Index -Node $n
         if (-not $method) { continue }
         if ($n.Member.Value -ne $method.Name) { continue }
         if (Test-PSCxSelfInvocation -Node $n -Method $method) {
-            [pscustomobject]@{ Key = Get-PSCxUnitKey -Node $n; Construct = 'recursion'; Line = $n.Extent.StartLineNumber; Column = $n.Extent.StartColumnNumber; Amount = 1 }
+            [pscustomobject]@{ Key = Get-PSCxUnitKey -Index $Index -Node $n; Construct = 'recursion'; Line = $n.Extent.StartLineNumber; Column = $n.Extent.StartColumnNumber; Amount = 1 }
         }
     }
 }
@@ -202,12 +202,12 @@ function Get-PSCxCognitiveRow {
     # call for opposite fixes.
     [OutputType([pscustomobject])]
     [CmdletBinding()]
-    param([Parameter(Mandatory)] $Ast)
-    @(Get-PSCxCogIfRow -Ast $Ast) + @(Get-PSCxCogBlockRow -Ast $Ast) + @(Get-PSCxCogTernaryRow -Ast $Ast) +
-    @(Get-PSCxCogFlowCommandRow -Ast $Ast) + @(Get-PSCxCogNullCoalesceRow -Ast $Ast) +
-    @(Get-PSCxCogPipelineChainRow -Ast $Ast) + @(Get-PSCxCogBooleanRow -Ast $Ast) +
-    @(Get-PSCxCogJumpRow -Ast $Ast) + @(Get-PSCxCogRecursionRow -Ast $Ast) +
-    @(Get-PSCxCogMethodRecursionRow -Ast $Ast)
+    param([Parameter(Mandatory)] $Index)
+    @(Get-PSCxCogIfRow -Index $Index) + @(Get-PSCxCogBlockRow -Index $Index) + @(Get-PSCxCogTernaryRow -Index $Index) +
+    @(Get-PSCxCogFlowCommandRow -Index $Index) + @(Get-PSCxCogNullCoalesceRow -Index $Index) +
+    @(Get-PSCxCogPipelineChainRow -Index $Index) + @(Get-PSCxCogBooleanRow -Index $Index) +
+    @(Get-PSCxCogJumpRow -Index $Index) + @(Get-PSCxCogRecursionRow -Index $Index) +
+    @(Get-PSCxCogMethodRecursionRow -Index $Index)
 }
 
 function Get-PSCxContributionMap {

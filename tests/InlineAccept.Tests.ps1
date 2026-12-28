@@ -13,7 +13,7 @@ BeforeAll {
         param([string]$Source)
         $tokens = $null
         $ast = [System.Management.Automation.Language.Parser]::ParseInput($Source, [ref]$tokens, [ref]$null)
-        $lines = Get-PSCxUnitTable -Ast $ast
+        $lines = Get-PSCxUnitTable -Index (Get-PSCxFileIndex -Ast $ast)
         $display = Get-PSCxDisplayName -OrderedKeys @($lines.Keys)
         return Get-PSCxInlineAccept -Text $ast.Extent.Text -Token @($tokens) -UnitLine $lines -Display $display -File 'src/a.ps1'
     }

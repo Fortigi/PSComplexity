@@ -344,36 +344,34 @@ index's type buckets now (#155): 209ms to 7ms on a 28k-node file. The maps still
 **mandatory** parameter: an optional one with a fallback would be a branch whose two arms produce
 identical output, which no test could distinguish from its own absence.
 
-**The per-row helpers read their caches through indexers** (#155), because a .NET method call costs
+**One object holds everything about the file being measured.** `Get-PSCxFileIndex` builds it,
+`Get-PSCxParsedScan` keeps it for the length of one measurement, and every lookup and collector takes
+it as `-Index`. So there is nothing to clear between files and no caller that has to remember to.
+`tests/Layering.Tests.ps1` holds the other half: no function in `src/` writes a `$script:` variable.
+State of one run or one file is passed along; a `$script:` value is a constant set at load.
+
+**The per-row helpers read its tables through indexers** (#155), because a .NET method call costs
 PowerShell many times what an indexer does. A boundary can be `$null` (top-level code), which an
 indexer cannot tell from a miss, so `Get-PSCxUnitBoundary` asks the DEPTH table whether a node is
 known: a depth is never `$null`.
 
 **One walk buckets every node by TYPE, and the metrics read the buckets.** Each collector used to
 call `Ast.FindAll(scriptblock, $true)`, which invokes a PowerShell predicate per node -- **34 full
-traversals per file, 52 with `-Detailed`**. `Initialize-PSCxAstIndex` now walks once, and runs no
+traversals per file, 52 with `-Detailed`**. `Get-PSCxFileIndex` walks once, and runs no
 PowerShell per node at all: `FindAll` gets `HashSet.Add` as its predicate and `ToLookup` gets
 `Object.GetType`, both as delegates. A per-node loop was the most expensive thing in a measurement,
 and most nodes are never asked about.
 
-Three things about it are easy to undo and were each paid for:
-
-- **Exact-type and assignable lookups are spelled separately.** `Get-PSCxNodeByTypeName` answers
-  `GetType().Name -eq`; `Get-PSCxNodeByKind` answers `-is`. They agree today for every type in the
-  vocabulary -- the only Ast subclass, `BaseCtorInvokeMemberExpressionAst`, is not reachable
-  through `FindAll` in PowerShell 7.6, which the suite pins -- and they stop agreeing the day that
-  changes. One spelling for both would pick a winner nobody decided on.
-- **`Initialize-` rebuilds; `Confirm-` is the idempotent entry point.** The bucket readers ask on
-  every query and need the guard.
-- **The type-keyed tables are CLEARED when a second tree is indexed.** Boundary, nesting and name
-  are keyed by node reference, so two trees can share them harmlessly. A bucket keyed by type
-  cannot: appended to rather than replaced, it hands back the previous file's nodes. The suite
-  caught exactly that -- a fixture reporting an `if` from the file before it.
+Exact-type and assignable lookups are spelled separately, and that is easy to undo.
+`Get-PSCxNodeByTypeName` answers `GetType().Name -eq`; `Get-PSCxNodeByKind` answers `-is`. They agree
+today for every type in the vocabulary -- the only Ast subclass, `BaseCtorInvokeMemberExpressionAst`, is not reachable
+through `FindAll` in PowerShell 7.6, which the suite pins -- and they stop agreeing the day that
+changes. One spelling for both would pick a winner nobody decided on.
 
 The union path orders by the walk (`Intersect` with its node list) and not by extent offset, because a node
 and the node it CONTAINS can start at the same offset and pre-order puts the container first. There
-is no single-bucket shortcut: a PowerShell function unrolls a returned list into a fresh array
-anyway, so the shortcut was a branch nothing could observe.
+is no single-bucket shortcut: its answer is the same nodes in the same order, so it would be a branch
+nothing could observe.
 
 **A node's unit and nesting depth are worked out on demand, from its parent's.** `boundary(n)` is the
 parent's boundary unless the parent is a body owner, `nesting(n)` is the parent's nesting plus one if
@@ -668,8 +666,8 @@ and expensive to rebuild, and because each one has already earned its keep.
   `src/`, still check what framework version it arrived in rather than wait for CI to say.
 
   What replaced the comparer is the guard that was always the real one: `tests/Ast.Tests.ps1` keeps
-  two structurally identical trees apart. Verified it can fail -- swap the caches for a comparer
-  that calls everything equal and the second tree answers with the first tree's unit.
+  two structurally identical functions apart. Verified it can fail -- swap the tables for a comparer
+  that calls everything equal and the second function answers with the first one's unit.
 
 - **An acceptance is a checkable claim, and there must never be a plain suppression beside
   it.** `-Accept` names one unit by file AND unit, carries a written argument, and the gate
