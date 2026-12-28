@@ -287,7 +287,7 @@ function Get-PSCxChangedSet {
     $set = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::FromComparison($PathComparison))
     foreach ($f in $ChangedFile) {
         if ([string]::IsNullOrWhiteSpace($f)) { continue }
-        [void]$set.Add((Get-PSCxRelativePath -Path $f.Trim() -Root $Root -PathComparison $PathComparison))
+        [void]$set.Add((Get-PSCxRelativePath -Path (ConvertFrom-PSCxGitPath -Path $f.Trim()) -Root $Root -PathComparison $PathComparison))
     }
     # -NoEnumerate, because a HashSet is enumerable and PowerShell unrolls it on the way out: an
     # empty one becomes $null and a one-element one becomes the STRING it holds -- both of which
@@ -495,7 +495,8 @@ function Assert-PSCxChangedFile {
         # function exists to make into a message about parameter binding.
         [Parameter(Mandatory)] [AllowEmptyCollection()] [AllowNull()] [AllowEmptyString()] [string[]]$ChangedFile
     )
-    $listed = @($ChangedFile | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object Trim)
+    $listed = @($ChangedFile | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
+            ForEach-Object { ConvertFrom-PSCxGitPath -Path $_.Trim() })
     if ($listed.Count -eq 0) {
         throw ('-ChangedFile was given no files. An empty list would restrict the run to nothing and ' +
             'report a pass over zero units, which is the failure this module exists to find -- and it ' +

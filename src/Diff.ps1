@@ -12,6 +12,25 @@
 
 $script:PSCxHunkHeader = [regex]::new('^@@ -\d+(?:,(?<oldCount>\d+))? \+(?<start>\d+)(?:,(?<count>\d+))? @@')
 
+function ConvertFrom-PSCxGitPath {
+    # A path as git printed it, back to the name on disk. A path git did not quote is unchanged.
+    #
+    # git quotes a name holding a double quote, a backslash, a control character or, unless
+    # core.quotepath is off, anything outside ASCII, and writes the last as the octal value of each
+    # UTF-8 byte: "src/caf\303\251.ps1". Left as it is, that names no file, and it does not even end
+    # in .ps1 -- so a gate would take it for a file that is not PowerShell and pass over it.
+    [OutputType([string])]
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [AllowEmptyString()] [string]$Path)
+    if ($Path -notmatch '^"(.*)"$') { return $Path }
+    # Only the escapes git writes, so a backslash in a Windows path that a caller quoted is left
+    # alone. A whole run of them at once, because one character can be several escaped bytes.
+    return $Matches[1] -creplace '(?:\\(?:[0-7]{3}|[abtnvfr"\\]))+', {
+        $bytes = [System.Text.Encoding]::GetEncoding('iso-8859-1').GetBytes([regex]::Unescape($_.Value))
+        [System.Text.Encoding]::UTF8.GetString($bytes)
+    }
+}
+
 function Get-PSCxDiffPath {
     # The file one `---` or `+++` header names, as the diff spelt it, or $null for /dev/null -- the
     # side of a file that was created or deleted.
@@ -22,10 +41,7 @@ function Get-PSCxDiffPath {
     [OutputType([string])]
     [CmdletBinding()]
     param([Parameter(Mandatory)] [string]$Header)
-    $path = $Header.Substring(4).Split("`t")[0]
-    if ($path.Length -ge 2 -and $path.StartsWith('"') -and $path.EndsWith('"')) {
-        $path = $path.Substring(1, $path.Length - 2) -replace '\\(["\\])', '$1'
-    }
+    $path = ConvertFrom-PSCxGitPath -Path $Header.Substring(4).Split("`t")[0]
     if ($path -eq '/dev/null') { return $null }
     return $path
 }
