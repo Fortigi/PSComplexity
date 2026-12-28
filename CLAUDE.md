@@ -53,7 +53,27 @@ CI (`.github/workflows/ci.yml`) runs:
 | Unit tests | whole `tests/` directory, 0 failures |
 | Order independence | `tools/Test-PSCxOrderIndependence.ps1` -- the same suite again, reversed, plus an environment comparison |
 | Complexity | **its own** `Test-PSComplexity` against `src/`, 15 / 15 per unit |
-| Self-mutation | PSMutant against `psmutant.self.config.json`, break = 100. Three workers -- see below |
+| Self-mutation | PSMutant against `psmutant.self.config.json`, break = 100. Two jobs of its own, three workers each -- see below |
+
+**All but the last run in the job `gates`; self-mutation is the job `mutation`, beside it.** Neither
+needs anything the other produces, so the slower one sets the time. The mutation run is divided over
+two machines by source file:
+
+- **Both parts together are the gate, and no file can be in neither.** `tools/MutationParts.ps1` names
+  the files of one part; the other holds every file it does not name. A file is never cut in pieces, so
+  a mutant gets the same verdict as in a whole run. That also needs `coveredLinesOnly: false`: with it
+  on, a mutant only the other part's suites reach would drop out unseen, so a part refuses it.
+- **A missing part fails.** Each compares how many parts the workflow runs with how many there are.
+- **Branch protection and `publish.yml` read `test (ubuntu-latest)` and `test (windows-latest)`, and
+  nothing else.** Those are the two legs of the last job, and each checks every other job on both
+  operating systems. A new job goes in its `needs`; anything but `success` fails it, so a planned skip
+  skips STEPS and never a job. `tools/Test-PSCxJobResult.ps1` also reads `ci.yml` itself and refuses a
+  job missing from `needs` or written in a form it cannot read, `continue-on-error`, `exclude` in a
+  matrix, a step `if:` that `$script:PSCxStepCondition` does not list, and a last job without
+  `if: always()`: the unit tests hold the same, but they run inside a job such an edit can hide.
+- **`tests/PolicyScale.Tests.ps1` is in no covering suite on purpose** (#242). It is one timing test that
+  took most of `tests/Policy.Tests.ps1`'s time for every mutant of `src/Policy.ps1`, and a timing
+  failure on a busy machine reads as a kill. The ordinary test run executes it.
 
 **The self-mutation gate runs THREE MUTANTS AT ONCE, and that is safe here for a reason worth
 keeping.** `workers: 3` took 554 mutants from 289s to 142s. Every worker is a runspace in ONE

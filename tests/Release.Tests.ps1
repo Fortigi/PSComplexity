@@ -778,7 +778,7 @@ Describe 'Get-PSCxGatePlan' {
 
     It 'skips self-mutation, and only it, for a test file that covers nothing' {
         # The two gates read different things, so one plan answers each separately.
-        $p = Plan @('tests/GateDecisions.Tests.ps1', 'tools/Get-PSCxGatePlan.ps1')
+        $p = Plan @('tests/GateDecisions.Tests.ps1', 'tools/Test-PSCxPackage.ps1')
         Should-BeFalse -Actual $p.SelfMutation
         Should-BeFalse -Actual $p.Compatibility
         $p = Plan @('tests/Policy.Tests.ps1')
@@ -787,11 +787,25 @@ Describe 'Get-PSCxGatePlan' {
     }
 
     It 'runs compatibility, and only it, for the scripts the compatibility legs execute' {
-        foreach ($f in 'tools/Test-PSCxPesterCompatibility.ps1', 'tools/Test-PSCxPowerShellCompatibility.ps1', 'tools/ReleaseDecisions.ps1') {
+        foreach ($f in 'tools/Test-PSCxPesterCompatibility.ps1', 'tools/Test-PSCxPowerShellCompatibility.ps1') {
             $p = Plan @($f)
             Should-BeFalse -Actual $p.SelfMutation -Because "$f is not run by self-mutation"
             Should-BeTrue -Actual $p.Compatibility -Because "$f is run by the compatibility legs"
         }
+    }
+
+    It 'runs self-mutation for the scripts that divide it and judge it' {
+        # A mistake in one of them can leave mutants out, and only the run itself would show it.
+        foreach ($f in 'tools/MutationParts.ps1', 'tools/Invoke-PSCxMutationPart.ps1', 'tools/ReleaseDecisions.ps1') {
+            Should-BeTrue -Actual (Plan @($f)).SelfMutation -Because $f
+        }
+        Should-BeTrue -Actual (Plan @('tools/ReleaseDecisions.ps1')).Compatibility
+    }
+
+    It 'runs both for the script that decides whether they run' {
+        $p = Plan @('tools/Get-PSCxGatePlan.ps1')
+        Should-BeTrue -Actual $p.SelfMutation
+        Should-BeTrue -Actual $p.Compatibility
     }
 
     It 'runs a gate for a path nobody listed' {
