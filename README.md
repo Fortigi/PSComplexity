@@ -791,7 +791,7 @@ Invoke-ScriptAnalyzer -Path ./src -Recurse -Settings ./PSScriptAnalyzerSettings.
 ```
 
 All gates (lint, reference-score tests, self-complexity gate) run on **Windows and
-Linux** in the required CI job and block the merge.
+Linux** in CI and block the merge.
 
 ## What the number does not say
 

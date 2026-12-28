@@ -554,7 +554,8 @@ function Test-PSCxSkipSafePath {
         Whether a changed path is one the named expensive gate cannot be affected by.
     .DESCRIPTION
         SelfMutation runs the module from its manifest against the covering suites the self config
-        maps, so tools/ and every OTHER test file are outside what it reads. Compatibility runs the
+        maps, so every OTHER test file is outside what it reads, and so is tools/ except the three
+        files that divide the run and judge it. Compatibility runs the
         two compatibility scripts, which build their fixtures themselves and dot-source the decisions
         file, so tests/ is outside it and only those three files under tools/ are inside.
 
@@ -573,7 +574,7 @@ function Test-PSCxSkipSafePath {
     $p = $Path -replace '\\', '/'
     foreach ($re in $script:PSCxSkipSafePattern) { if ($p -match $re) { return $true } }
     if ($Gate -eq 'SelfMutation') {
-        if ($p -match '^tools/') { return $true }
+        if ($p -match '^tools/') { return $p -notmatch '^tools/(MutationParts|Invoke-PSCxMutationPart|ReleaseDecisions)\.ps1$' }
         return ($p -match '^tests/') -and ($p -notin $CoveringSuite)
     }
     if ($p -match '^tests/') { return $true }
@@ -628,4 +629,126 @@ function Get-PSCxGatePlan {
         }
     }
     return [pscustomobject]@{ SelfMutation = $plan.SelfMutation; Compatibility = $plan.Compatibility; Reason = $reason.ToArray() }
+}
+
+function Get-PSCxJobResultFault {
+    # The jobs that did not succeed. Anything but `success` is a fault: skipped and cancelled prove
+    # nothing either, and an empty list is a check that waited for nobody.
+    [OutputType([string[]])]
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [hashtable]$Result)
+    if ($Result.Count -eq 0) { return [string[]]@('No job results were given, so nothing was checked.') }
+    return [string[]]@(foreach ($job in $Result.Keys | Sort-Object) {
+            if ($Result[$job] -ne 'success') { "The job '$job' did not succeed: its result is '$($Result[$job])'." }
+        })
+}
+
+function Get-PSCxUngatedJobFault {
+    <#
+    .SYNOPSIS
+        The jobs in a workflow that its aggregate check does not wait for.
+    .DESCRIPTION
+        Branch protection and publish.yml read only the aggregate, so a job missing from its `needs`
+        can fail while the merge and the release go through: the workflow is valid and the check is
+        green.
+
+        A workflow without the aggregate, or without any other job, is a fault as well. Either way
+        there was nothing to compare, and an empty comparison passes.
+    #>
+    [OutputType([string[]])]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [AllowEmptyString()] [string[]]$Line,
+        [string]$Aggregate = 'test'
+    )
+    $needs = @{}
+    $job = $null
+    $inJobs = $false
+    foreach ($l in $Line) {
+        if ($l -match '^\S' -and $l -notmatch '^#') { $inJobs = $l -match '^jobs:'; $job = $null }
+        elseif ($inJobs -and $l -match '^  ([\w-]+):') { $job = $Matches[1]; $needs[$job] = @() }
+        elseif ($job -and $l -match '^    needs:\s*\[?([^\]#]*)') {
+            $needs[$job] = @($Matches[1] -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        }
+    }
+    if (-not $needs.ContainsKey($Aggregate)) {
+        return [string[]]@("No job named '$Aggregate' was found. Branch protection and publish.yml wait for that check, so without it nothing merges and nothing ships.")
+    }
+    $others = @($needs.Keys | Where-Object { $_ -ne $Aggregate } | Sort-Object)
+    if ($others.Count -eq 0) { return [string[]]@("'$Aggregate' is the only job found, so there was nothing for it to wait for.") }
+    return [string[]]@(foreach ($o in $others) {
+            if ($o -notin $needs[$Aggregate]) {
+                "'$Aggregate' does not wait for the job '$o', so '$o' can fail while the merge and the release go through. Add it to needs."
+            }
+        })
+}
+
+function Get-PSCxSwallowedFailureFault {
+    <#
+    .SYNOPSIS
+        The places in a workflow where a failure is reported as success, or not at all.
+    .DESCRIPTION
+        Waiting for a job is not enough when that job cannot report a failure. Two edits do that
+        without touching `needs`:
+
+        - `continue-on-error` on a job or a step, which then counts as success. No step here may
+          fail unseen, so there is no list of exceptions.
+        - No `if: always()` on the aggregate. A failed job then SKIPS it, and GitHub accepts a
+          skipped required check as passed.
+    #>
+    [OutputType([string[]])]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [AllowEmptyString()] [string[]]$Line,
+        [string]$Aggregate = 'test'
+    )
+    $faults = [System.Collections.Generic.List[string]]::new()
+    $job = ''
+    $always = $false
+    foreach ($l in $Line) {
+        if ($l -match '^  ([\w-]+):') { $job = $Matches[1] }
+        if ($job -eq $Aggregate -and $l -match '^    if:\s*always\(\)\s*(#.*)?$') { $always = $true }
+        if ($l -match '^\s+(- )?continue-on-error:') {
+            $faults.Add("The job '$job' has continue-on-error, so a failure in it counts as success.")
+        }
+    }
+    if (-not $always) {
+        $faults.Add("'$Aggregate' has no 'if: always()'. A failed job then skips it, and GitHub accepts a skipped required check as passed.")
+    }
+    return $faults.ToArray()
+}
+
+function Get-PSCxMutationPartFault {
+    # Why one part of the self-mutation run may not start, or $null when it may.
+    #
+    # A workflow that runs fewer parts than there are would pass with source nobody mutated. No part
+    # can see that from its own work, so each compares the counts.
+    [OutputType([string])]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [string]$Requested,
+        [Parameter(Mandatory)] [int]$Of,
+        [Parameter(Mandatory)] [string[]]$Name
+    )
+    if ($Of -ne $Name.Count) {
+        return "The workflow runs $Of part(s) of the self-mutation run and there are $($Name.Count): $($Name -join ', '). A part nobody runs is source nobody checked."
+    }
+    if ($Requested -notin $Name) { return "There is no part '$Requested' of the self-mutation run. The parts are $($Name -join ', ')." }
+    return $null
+}
+
+function Get-PSCxSelfMutationFault {
+    # Why a self-mutation run fails the gate, or $null when it holds.
+    #
+    # Exit code 1 has more than one cause, so the message comes from the reason the run gives rather
+    # than blaming the score. A run without a single mutant proved nothing, whatever its exit code.
+    [OutputType([string])]
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] $Result)
+    if ($Result.FailureReason -eq 'StaleEquivalents') {
+        return "Equivalence declarations no longer describe this run: $($Result.StaleEquivalents -join '; '). Delete each one or fix its key."
+    }
+    if ($Result.ExitCode -ne 0) { return "Mutation score $($Result.Score)% does not pass ($($Result.FailureReason))." }
+    if ($Result.Total -le 0) { return 'The run evaluated no mutants, so it proved nothing.' }
+    return $null
 }

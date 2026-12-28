@@ -1,6 +1,9 @@
 # CI gate. Runs on Windows AND Linux (path/AST behaviour differs across platforms).
-# Everything is in the "test" job -- a red lint, complexity self-gate, reference-score
-# test, or unit failure blocks the merge. Dependencies are pinned for reproducibility.
+# The required checks are the two legs of the "test" job at the end, green only when every other
+# job is -- a red lint, complexity self-gate, reference-score test, unit failure or surviving mutant
+# blocks the merge. Dependencies are pinned for reproducibility.
+#
+# Self-mutation has jobs of its own, beside the other gates: neither needs anything the other makes.
 name: CI
 
 on:
@@ -16,57 +19,47 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# Least privilege. The default token is write-scoped, and this job installs four modules
-# from the gallery and then executes them.
+# Least privilege. The default token is write-scoped, and these jobs install four modules
+# from the gallery and then execute them.
 permissions:
   contents: read
 
 jobs:
-  test:
+  # Not called `test`: these legs would report under the two required names, and pass without the
+  # mutation jobs.
+  gates:
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     # A wedged runner otherwise holds a REQUIRED check pending for the six-hour default,
-    # blocking every merge behind it.
-    #
-    # Set for the LINUX leg, which is the only one that self-mutates and is therefore the only
-    # one this number is about: Windows finishes in about two minutes, Linux in tens of them.
-    # The budget is the mutant count times the per-mutant cost, and the mutant count grows
-    # whenever src/ does -- adding one file took the set from roughly 195 mutants to 300 and
-    # walked straight through a 20-minute limit, which GitHub reports as a CANCELLED job rather
-    # than a failed one, so it reads like somebody stopped the run.
-    #
-    # Raising this is the stopgap, not the answer: per-mutant cost here is 4.3s against the
-    # another project's 1.8s, because src/Ast.ps1 is mapped to two covering suites and pays for
-    # both on every one of its mutants (#96).
-    # 60, and the mutation step is 29 minutes of it -- measured, not guessed. The budget went
-    # 20 -> 40 when that step first walked through it, and 40 -> 60 when the policy layer
-    # arrived. Raising a timeout does not make a gate faster; it stops a slow gate reading as
-    # a wedged runner, which holds a required check pending and blocks every merge behind it.
-    # The cost itself is #96, and the lever that matters is a covering suite that does not
-    # measure real source once per mutant.
-    timeout-minutes: 60
+    # blocking every merge behind it. The slowest leg takes about five minutes.
+    timeout-minutes: 20
+    # A step marked with an anchor (&checkout) is one the mutation job below runs too, through its
+    # alias (*checkout). One definition, so the two jobs cannot set up different tools.
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Two commits, so the gate plan below can diff a pull request's merge commit against its
           # first parent -- the base branch -- without fetching history it does not need.
           fetch-depth: 2
 
       # Which EXPENSIVE gates this change can affect: self-assessment and the compatibility legs,
-      # which are most of this job's wall clock. Only a pull request is ever planned -- a push to
+      # which are most of the wall clock here. Only a pull request is ever planned -- a push to
       # main, a tag or a manual run gets everything -- and an unreadable change list also gets
       # everything. The steps it skips are skipped by `if:`, never by a workflow-level `paths:`
       # filter: a required check that never starts is a PR that waits forever. The decision is a
       # tested function in tools/ReleaseDecisions.ps1, and the step prints why it chose what it did.
-      - name: Gate plan (which expensive gates this change can affect)
+      - &plan
+        name: Gate plan (which expensive gates this change can affect)
         id: plan
         shell: pwsh
         run: ./tools/Get-PSCxGatePlan.ps1
 
-      - name: Load pinned versions
+      - &pins
+        name: Load pinned versions
         shell: pwsh
         run: |
           $required = 'PESTER_VERSION', 'PESTER_COMPAT_VERSIONS', 'PS_COMPAT_VERSIONS', 'PSSA_VERSION',
@@ -89,7 +82,8 @@ jobs:
 
       # Keyed on the pinned versions, so a bump invalidates it rather than serving the
       # previous ones. Windows and Linux keep separate caches: the module path differs.
-      - name: Cache pinned PowerShell modules
+      - &module-cache
+        name: Cache pinned PowerShell modules
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -100,7 +94,8 @@ jobs:
           # pin this key forgot to name can no longer serve a stale cache.
           key: psmodules-${{ runner.os }}-${{ hashFiles('.github/pins.env') }}
 
-      - name: Install pinned modules
+      - &modules
+        name: Install pinned modules
         shell: pwsh
         run: |
           # Install only what is missing, then assert. An unconditional -Force collides with
@@ -109,6 +104,8 @@ jobs:
           $wanted = @(
             @{ Name = 'Pester';           Version = $env:PESTER_VERSION }
             @{ Name = 'PSScriptAnalyzer'; Version = $env:PSSA_VERSION }
+            # For the mutation job. Installed by both, because the two save the same cache.
+            @{ Name = 'PSMutant';         Version = $env:PSMUTANT_VERSION }
           )
           # One Pester per compatibility leg. The estate version is usually among them; the
           # install-only-if-missing guard below makes the overlap free.
@@ -140,7 +137,7 @@ jobs:
           Get-Command Measure-PSComplexity, Test-PSComplexity -ErrorAction Stop | Out-Null
 
       # Early, because it is a text check costing under a second and the alternative is learning
-      # that a workflow lost its timeout after sixteen minutes of mutation testing.
+      # that a workflow lost its timeout after minutes of testing.
       #
       # It watches THIS directory for drift from the matching one, which nothing did: the two
       # repos gate each other, so their CI is assumed comparable, and it was not -- in thirteen
@@ -190,7 +187,7 @@ jobs:
       # mapped covering suites in config order, and those two orders differ -- so an
       # order-dependent suite is green in one and red in the other, which is how another project
       # spent three CI rounds on a variable one file had cleared and not restored. Runs on both
-      # platforms: only one of them reaches the mutation gate at all.
+      # platforms: the mutation jobs run on Linux only.
       - name: Order independence (the suite, reversed)
         shell: pwsh
         run: ./tools/Test-PSCxOrderIndependence.ps1
@@ -202,21 +199,6 @@ jobs:
         shell: pwsh
         run: ./tools/Measure-PSCxCoverage.ps1
 
-      # Self-assess: mutation-test our own metric logic with PSMutant,
-      # gating on the score. (Linux only -- test quality is platform-independent.)
-      - name: Self-assess (PSMutant mutation testing)
-        if: matrix.os == 'ubuntu-latest' && steps.plan.outputs.selfmutation == 'true'
-        shell: pwsh
-        run: |
-          if (-not (Get-Module PSMutant -ListAvailable | Where-Object Version -eq $env:PSMUTANT_VERSION)) {
-            Install-Module PSMutant -RequiredVersion $env:PSMUTANT_VERSION -Force -Scope CurrentUser
-          }
-          Import-Module Pester -RequiredVersion $env:PESTER_VERSION -Force
-          Import-Module PSMutant -RequiredVersion $env:PSMUTANT_VERSION -Force
-          $r = Invoke-PSMutation -ConfigFile ./psmutant.self.config.json -SourceRoot . -Quiet
-          Write-Host "Self mutation score: $($r.Score)% ($($r.Killed)/$($r.Total))"
-          if ($r.ExitCode -ne 0) { throw "Mutation score $($r.Score)% is below the break threshold" }
-
       # Consumers gate on this module from inside THEIR Pester run, which is not the one
       # tests/ uses. Proven by running, in a child process, with a control assertion that
       # separates "this Pester cannot run here" from "this module is broken".
@@ -227,7 +209,7 @@ jobs:
       #
       # One leg only, because the question is whether a PowerShell VERSION runs this module, which is
       # not an OS question -- and the OS matrix already answers the path half on the runner's own
-      # PowerShell. Windows is also the leg with budget: Linux carries the mutation gate.
+      # PowerShell.
       - name: Cache downloaded PowerShell runtimes
         if: matrix.os == 'windows-latest' && steps.plan.outputs.compatibility == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -249,3 +231,63 @@ jobs:
         # from pins.env, so running it by hand is the same run. It refuses an empty list rather
         # than reporting a pass over zero versions.
         run: ./tools/Test-PSCxPesterCompatibility.ps1
+
+  # Self-assess: mutation-test our own metric logic with PSMutant, gating on the score. Linux only,
+  # because test quality is platform-independent.
+  #
+  # Divided over two machines by source file. tools/MutationParts.ps1 says which part mutates what,
+  # and makes sure every file is in one. Both parts together are the gate: `test` below sees one
+  # result for the whole matrix, and it is success only when every part is.
+  mutation:
+    strategy:
+      # Every part reports, so one run names the survivors of all of them.
+      fail-fast: false
+      matrix:
+        # The names from Get-PSCxMutationPart. tests/MutationParts.Tests.ps1 fails when the two lists
+        # differ, and each part refuses to run when their lengths do.
+        part: [scan-and-gate, other-files]
+    runs-on: ubuntu-latest
+    # Bounds a wedged runner. A mutant has its own timeout, but nothing else bounds the job.
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      # The plan skips a STEP here, never the job. A job skipped by `if:` reports "skipped", and
+      # `test` would have to tell a planned skip from a run that never happened.
+      - *plan
+      - *pins
+      - *module-cache
+      - *modules
+
+      - name: Self-assess (PSMutant mutation testing, one part)
+        if: steps.plan.outputs.selfmutation == 'true'
+        shell: pwsh
+        env:
+          PART: ${{ matrix.part }}
+          PARTS: ${{ strategy.job-total }}
+        run: ./tools/Invoke-PSCxMutationPart.ps1 -Part $env:PART -Of $env:PARTS
+
+  # The two required checks, "test (ubuntu-latest)" and "test (windows-latest)". Branch protection
+  # matches them by name and publish.yml looks for the same names, so both legs exist for their names
+  # only: each checks EVERY job above, on every operating system, and both run on Linux.
+  #
+  # `needs` lists every other job, and if: always() is there because a failed job would otherwise SKIP
+  # this one, which GitHub accepts as a passed required check. The script holds both, and refuses
+  # continue-on-error anywhere in this file.
+  test:
+    needs: [gates, mutation]
+    if: always()
+    strategy:
+      fail-fast: false
+      matrix:
+        # Not `os`: nothing here runs on Windows, and the parity gate counts an `os` list as proof
+        # that something does.
+        check: [ubuntu-latest, windows-latest]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - *checkout
+      - name: Every job passed
+        shell: pwsh
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: ./tools/Test-PSCxJobResult.ps1
