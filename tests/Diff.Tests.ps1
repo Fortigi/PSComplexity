@@ -32,11 +32,42 @@ BeforeAll {
     }
 }
 
+Describe 'ConvertFrom-PSCxGitPath' {
+    # The names are built from code points, because this file is ASCII only.
+    It 'reads <Path> as the name on disk' -ForEach @(
+        @{ Path = '"src/caf\303\251.ps1"'; Expected = "src/caf$([char]0xE9).ps1" }
+        # One character of four bytes, and a digit after it that is no part of the escape.
+        @{ Path = '"\360\237\230\2001.ps1"'; Expected = "$([char]::ConvertFromUtf32(0x1F600))1.ps1" }
+        # An escaped backslash followed by digits is not an octal escape.
+        @{ Path = '"a\\303.ps1"'; Expected = 'a\303.ps1' }
+        @{ Path = '"a\tb\"c.ps1"'; Expected = "a`tb`"c.ps1" }
+        # With core.quotepath off, git still quotes for the double quote and writes the letter itself.
+        @{ Path = "`"caf$([char]0xE9)\`".ps1`""; Expected = "caf$([char]0xE9)`".ps1" }
+        # Not escapes git writes: a Windows path that a caller put in quotes.
+        @{ Path = '"C:\Users\Test.ps1"'; Expected = 'C:\Users\Test.ps1' }
+        @{ Path = '""'; Expected = '' }
+    ) {
+        ConvertFrom-PSCxGitPath -Path $Path | Should-Be $Expected
+    }
+
+    It 'leaves <Path> alone, which git did not quote' -ForEach @(
+        @{ Path = 'src/a.ps1' }
+        @{ Path = 'src\303.ps1' }
+        @{ Path = '"\303\251.ps1' }
+        @{ Path = '\303\251.ps1"' }
+        @{ Path = '"' }
+        @{ Path = '' }
+    ) {
+        ConvertFrom-PSCxGitPath -Path $Path | Should-Be $Path
+    }
+}
+
 Describe 'Get-PSCxDiffPath' {
     It 'reads <Header> as <Expected>' -ForEach @(
         @{ Header = '+++ b/src/a.ps1'; Expected = 'b/src/a.ps1' }
         @{ Header = "+++ src/a.ps1`t2026-10-17 10:00:00"; Expected = 'src/a.ps1' }
         @{ Header = '+++ "b/my \"x\" \\y.ps1"'; Expected = 'b/my "x" \y.ps1' }
+        @{ Header = '+++ "b/src/caf\303\251.ps1"'; Expected = "b/src/caf$([char]0xE9).ps1" }
         @{ Header = '--- "a"'; Expected = 'a' }
         @{ Header = '--- "'; Expected = '"' }
         @{ Header = '--- ""'; Expected = '' }

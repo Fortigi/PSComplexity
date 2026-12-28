@@ -1692,6 +1692,22 @@ Describe 'the gate, measuring only what changed' {
         (@($warnings) -join ' ') | Should-NotBeLikeString '*not the whole tree*'
     }
 
+    It 'judges a file whose name git quoted, in a list and in a diff' {
+        # Unread, the list names no PowerShell file and the gate passes as it does for the markdown
+        # below. A directory of its own, so no other test measures the file.
+        $dir = Join-Path $TestDrive "quoted-$([System.Guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        Set-Content -LiteralPath (Join-Path $dir "caf$([char]0xE9).ps1") -Value 'function Get-Q($a) { if ($a) { if ($a -gt 1) { 1 } } }'
+        $gate = @{ Path = '.'; NoConfig = $true; MaxCyclomatic = 2; MaxCognitive = 1; WarningAction = 'SilentlyContinue' }
+        Push-Location $dir
+        try {
+            Test-PSComplexity @gate -ChangedFile @('"caf\303\251.ps1"') | Should-BeFalse
+            Test-PSComplexity @gate -ChangedDiff @('diff --git "a/caf\303\251.ps1" "b/caf\303\251.ps1"',
+                '--- "a/caf\303\251.ps1"', '+++ "b/caf\303\251.ps1"', '@@ -1 +1 @@', '-x', '+y') | Should-BeFalse
+        }
+        finally { Pop-Location }
+    }
+
     It 'passes when the changed files hold no source at all' {
         # An ordinary pull request touching only markdown. The unfiltered gate REFUSES a run that
         # measured nothing, and that refusal must not fire here -- it would fail every docs-only

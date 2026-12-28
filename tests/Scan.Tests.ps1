@@ -515,6 +515,11 @@ Describe 'Get-PSCxChangedSet' {
         $set.Contains('src/A.ps1') | Should-BeTrue
     }
 
+    It 'reads a name git quoted, so the file it names is selected' {
+        $set = Get-PSCxChangedSet -PathComparison $script:PathCmp -Root ([System.IO.Path]::GetFullPath('/repo')) -ChangedFile @(' "src/caf\303\251.ps1" ')
+        $set.Contains("src/caf$([char]0xE9).ps1") | Should-BeTrue
+    }
+
     It 'returns an empty SET, not a null, for a list of nothing but blanks' {
         # A HashSet is enumerable, so returning an empty one unrolls it to nothing and the caller
         # gets $null -- which then fails to bind several frames from the return that caused it.
@@ -547,6 +552,12 @@ Describe 'Assert-PSCxChangedFile' {
         # Only the missing entry is named, not the one that is there beside it.
         { Assert-PSCxChangedFile -ChangedFile @('flat.ps1', $File) } |
             Should-Throw -ExceptionMessage "*names 1 PowerShell file(s) that do not exist from '*': $File. The list is resolved against the current directory*run from the root*--diff-filter=d*"
+    }
+
+    It 'refuses a missing file whose name git quoted, naming it as it is on disk' {
+        # Quoted, the entry ends in .ps1" -- which is no PowerShell extension, so it was not checked.
+        { Assert-PSCxChangedFile -ChangedFile @(' "gone\303\251.ps1" ') } |
+            Should-Throw -ExceptionMessage "*names 1 PowerShell file(s)*: gone$([char]0xE9).ps1. The list*"
     }
 
     It 'refuses a list resolved from the wrong directory -- the case behind #160' {
