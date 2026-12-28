@@ -5,7 +5,7 @@ All notable changes to PSComplexity are documented here. Format follows
 
 ## [Unreleased]
 
-## [0.7.3] - 2026-12-28
+## [0.7.2] - 2026-12-28
 
 ### For consumers
 
