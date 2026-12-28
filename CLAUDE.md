@@ -342,21 +342,17 @@ index's type buckets now (#155): 209ms to 7ms on a 28k-node file. The maps still
 **mandatory** parameter: an optional one with a fallback would be a branch whose two arms produce
 identical output, which no test could distinguish from its own absence.
 
-**The per-row helpers read their caches through indexers too** (#155), for the reason the index
-pass does. `Get-PSCxUnitKey` cost 75us a call and is called once per scoring row; it is 36us now,
-`Get-PSCxNesting` 33us to 12us. Two traps in doing it, both pinned by tests in
-`tests/Ast.Tests.ps1`: a boundary can be `$null` (top-level code), which an indexer cannot tell
-from a miss, so only then is `ContainsKey` asked; and a loop counter in the kind query's sort was a
-literal no test could pin -- the first node of a union is always its earliest -- so it is a
-`foreach` expression with no counter.
+**The per-row helpers read their caches through indexers** (#155), because a .NET method call costs
+PowerShell many times what an indexer does. A boundary can be `$null` (top-level code), which an
+indexer cannot tell from a miss, so `Get-PSCxUnitBoundary` asks the DEPTH table whether a node is
+known: a depth is never `$null`.
 
-**That same pass also buckets every node by TYPE, and the metrics read the buckets.** Each
-collector used to call `Ast.FindAll(scriptblock, $true)`, which walks every node and invokes a
-PowerShell predicate for each one -- and the per-type loops did it once per type name, so
-`Get-PSCxCogBlockRow` alone walked the whole tree eight times. Measured on a 1,159-node file:
-**34 full traversals per file, 52 with `-Detailed`**, about 39,400 predicate invocations. The
-index pass already visited every node and already knew each one's type; it simply did not write
-it down. Recording it costs one dictionary write per node and takes the count to **2**.
+**One walk buckets every node by TYPE, and the metrics read the buckets.** Each collector used to
+call `Ast.FindAll(scriptblock, $true)`, which invokes a PowerShell predicate per node -- **34 full
+traversals per file, 52 with `-Detailed`**. `Initialize-PSCxAstIndex` now walks once, and runs no
+PowerShell per node at all: `FindAll` gets `HashSet.Add` as its predicate and `ToLookup` gets
+`Object.GetType`, both as delegates. A per-node loop was the most expensive thing in a measurement,
+and most nodes are never asked about.
 
 Three things about it are easy to undo and were each paid for:
 
@@ -366,30 +362,22 @@ Three things about it are easy to undo and were each paid for:
   through `FindAll` in PowerShell 7.6, which the suite pins -- and they stop agreeing the day that
   changes. One spelling for both would pick a winner nobody decided on.
 - **`Initialize-` rebuilds; `Confirm-` is the idempotent entry point.** The bucket readers ask on
-  every query and need the guard; `Get-PSCxUnitBoundary` and `Get-PSCxNesting` ask only on a miss
-  and need the rebuild, because their memo tests plant a value and prove a rebuild would overwrite
-  it. Guarding the rebuild itself turned that into an early return and **resurrected two mutants
-  that used to die**.
+  every query and need the guard.
 - **The type-keyed tables are CLEARED when a second tree is indexed.** Boundary, nesting and name
   are keyed by node reference, so two trees can share them harmlessly. A bucket keyed by type
   cannot: appended to rather than replaced, it hands back the previous file's nodes. The suite
   caught exactly that -- a fixture reporting an `if` from the file before it.
 
-The union path sorts on the recorded walk position rather than on an extent offset, because a node
+The union path orders by the walk (`Intersect` with its node list) and not by extent offset, because a node
 and the node it CONTAINS can start at the same offset and pre-order puts the container first. There
 is no single-bucket shortcut: a PowerShell function unrolls a returned list into a fresh array
 anyway, so the shortcut was a branch nothing could observe.
 
-**A node's unit and nesting depth come from ONE pre-order pass, not from walking up.** Both are
-defined against a node's parent -- `boundary(n)` is the parent's boundary unless the parent is a
-body owner, `nesting(n)` is the parent's nesting plus one if the parent raises it -- so a single
-descent computes them for every node. `FindAll` walks in document order and a parent always
-precedes its children, which is what lets it be a flat loop rather than a recursion; a recursion
-would risk the stack on exactly the deeply nested file this exists for.
-
-The upward walk is gone rather than kept as a second path. Two ways to answer one question is how
-they come to disagree, and the walk was the quadratic half: twelve call sites asked once per matched
-node.
+**A node's unit and nesting depth are worked out on demand, from its parent's.** `boundary(n)` is the
+parent's boundary unless the parent is a body owner, `nesting(n)` is the parent's nesting plus one if
+the parent raises it. `Initialize-PSCxNodePlace` goes up only to collect the ancestors, as far as the
+first one already known, and works the answers out on the way down again. Each node is worked out at
+most once, so a deep file stays linear, and only the nodes a metric asks about are.
 
 **The nesting half of that is easy to get wrong in a way tests do not catch.** Memoising the upward
 walk was tried first: boundary answers along a chain are all equal, so caching them on the way up is
@@ -400,22 +388,22 @@ totals over a deep one. Anything touching this needs a before/after comparison o
 a green suite.
 
 **In a per-node loop, a .NET METHOD call is the cost -- not PowerShell being interpreted** (#154).
-The index pass was 80% of per-file time, about 50us a node, and the proposed fix was a C# `AstVisitor`
-compiled with `Add-Type`, which would have sat outside the 100%-self-mutation rule. Profiling the
-loop body settled it the other way. PowerShell reaches an indexer or a property through a fast path,
-under 1us, and a .NET method through its general binder: measured per call, `TryGetValue` with a
-`[ref]` 17us, `HashSet.Contains` 7.6us, `List.Add` 8.7us, `GetType()` 4us. Rewritten with indexers
-(hashtable reads for the type sets, each node's type recorded so a child reads its parent's) and one
-`ToLookup` for the buckets instead of a `List.Add` per node, the pass went from 51.8us to 12.7us a
-node -- the module 38-47% faster end to end, every record byte-identical. So the C# question is
-closed: there is no exception to the self-mutation rule here, and none needed. A compiled LINQ
-expression tree is not a way round it either -- its logic is data PSMutant cannot mutate.
+PowerShell reaches an indexer or a property through a fast path, under 1us, and a .NET method through
+its general binder: measured per call, `TryGetValue` with a `[ref]` 17us, `HashSet.Contains` 7.6us,
+`List.Add` 8.7us, `GetType()` 4us. Handing a .NET method to .NET code as a delegate pays none of that.
+So a C# `AstVisitor` compiled with `Add-Type` stays declined: there is no exception to the
+self-mutation rule here, and none needed. A compiled LINQ expression tree is not a way round it
+either -- its logic is data PSMutant cannot mutate.
 
-**`FindAll` does not visit every parent before its children.** The `base()` call PowerShell
-synthesises for a class constructor (`BaseCtorInvokeMemberExpressionAst`) is never returned, while
-its arguments are. Reading a parent's type from what the walk recorded therefore needs a fallback,
-and only a constructor exercises it -- which is why the failure showed in `Measure.Tests.ps1` alone
-and why `tests/Ast.Tests.ps1` now builds one.
+**`Get-PSCxSelfCallCandidate` is a sieve, and may only err one way.** What it lets through wrongly
+costs time; what it holds back wrongly is a recursion nobody counts. So it knows less than
+`Test-PSCxSelfCall`: a nameless command, a name starting like a script path, and the name of any
+function in the file all go through. A new form of self-call has to pass the sieve first.
+
+**`FindAll` does not return every parent.** The `base()` call PowerShell synthesises for a class
+constructor (`BaseCtorInvokeMemberExpressionAst`) is left out, while its arguments are returned. The
+`Parent` chain does run through it, so walking up needs no case for it. `tests/Vocabulary.Tests.ps1`
+pins that it is the only one: a second would be a construct no collector can find.
 
 **Measure a performance claim by interleaving, and check the direction before believing it.** The
 issue behind this reported ~18%. Two wall-clock A/B attempts here disagreed about the SIGN -- the

@@ -622,10 +622,9 @@ Describe 'the AST index' {
             Should-BeFalse
     }
 
-    It 'indexes every node of a tree from one node in it' {
-        # The descent runs from the ROOT, not from the node asked about, so a single query warms
-        # the whole tree. Asking about a sibling afterwards must not need a second pass -- and
-        # must not answer wrongly if it does.
+    It 'answers for a node beside the first one asked about' {
+        # One query records the node asked about and its ancestors, and nothing else. A node
+        # beside them is worked out when it is asked about, from the ancestors the two share.
         $t = Tree 'function Outer { if ($a) { 1 } } function Other { if ($b) { if ($c) { 2 } } }'
         Clear-PSCxAstCache
         $first = @(Nodes $t 'IfStatementAst')[0]
@@ -648,6 +647,61 @@ Describe 'the AST index' {
         # every increment is inflated by the structure that merely contains it.
         $t = Tree 'function F { if ($a) { 1 } }'
         Get-PSCxNesting -Node (FirstNode $t 'IfStatementAst') | Should-Be 0
+    }
+}
+
+Describe 'Initialize-PSCxNodePlace' {
+    BeforeAll {
+        # Ifs nested 60 deep in a function: the depth of each is its position.
+        $script:deepCode = 'function F { ' + ('if ($a) { ' * 60) + '1' + (' }' * 60) + ' }'
+    }
+
+    It 'gives every node of a deep chain its own depth, asked <Order>' -ForEach @(
+        @{ Order = 'deepest first' }, @{ Order = 'outermost first' }, @{ Order = 'from the middle' }
+    ) {
+        # Depths worked out on the way UP are right for the node asked about and one too high for
+        # each node passed. The total over a deep chain shows that; one node in a small fixture
+        # does not.
+        $ifs = @(Nodes (Tree $script:deepCode) 'IfStatementAst')
+        $ask = switch ($Order) {
+            'deepest first' { 59..0 }
+            'outermost first' { 0..59 }
+            'from the middle' { @(30) + 0..59 }
+        }
+        foreach ($i in $ask) { Get-PSCxNesting -Node $ifs[$i] | Should-Be $i }
+        (@($ifs | ForEach-Object { Get-PSCxNesting -Node $_ }) | Measure-Object -Sum).Sum | Should-Be 1770
+    }
+
+    It 'records every ancestor of the node, and nothing beside them' {
+        $t = Tree 'function F { if ($a) { if ($b) { 1 } } }; if ($c) { 2 }'
+        $ifs = @(Nodes $t 'IfStatementAst')
+        Clear-PSCxAstCache
+        Get-PSCxNesting -Node $ifs[1] | Should-Be 1
+        $script:PSCxNestingCache[$ifs[0]] | Should-Be 0
+        $script:PSCxBoundaryCache[$ifs[0]].Name | Should-Be 'F'
+        $script:PSCxNestingCache[$t] | Should-Be 0
+        $script:PSCxNestingCache.ContainsKey($ifs[2]) | Should-BeFalse
+    }
+
+    It 'starts from the nearest ancestor already known instead of from the root' {
+        # Going to the root for every node is quadratic on a deep file and gives the same answers,
+        # so only planted ones show it: these are inherited, not worked out again.
+        $ifs = @(Nodes (Tree $script:deepCode) 'IfStatementAst')
+        Get-PSCxNesting -Node $ifs[10] | Should-Be 10
+        $script:PSCxNestingCache[$ifs[10]] = 500
+        $script:PSCxBoundaryCache[$ifs[10]] = 'planted'
+        Get-PSCxNesting -Node $ifs[12] | Should-Be 502
+        Get-PSCxUnitBoundary -Node $ifs[12] | Should-Be 'planted'
+    }
+
+    It 'is not asked again for a node already known' {
+        # Asking it anyway changes no answer, only the time: this read happens once per scoring row.
+        $n = FirstNode (Tree 'function F { if ($a) { 1 } }') 'IfStatementAst'
+        Get-PSCxNesting -Node $n | Should-Be 0
+        Mock Initialize-PSCxNodePlace { }
+        Get-PSCxNesting -Node $n | Should-Be 0
+        (Get-PSCxUnitBoundary -Node $n).Name | Should-Be 'F'
+        Should-NotInvoke Initialize-PSCxNodePlace
     }
 }
 
@@ -825,13 +879,26 @@ class D : B { D([int]$x) : base($x) { } }'
         (Get-PSCxNodeByKind -Ast $t -Type $type)[0].GetType().Name | Should-Be 'IfStatementAst'
     }
 
-    It 'numbers the walk from zero, starting at the root' {
-        # The recorded position is what puts a merged union back into document order. Only its
-        # ORDER matters to that, so an offset start would still sort correctly -- and would still
-        # be wrong about what the number means. The root is the first node FindAll returns.
-        $t = Tree 'if ($a) { 1 }'
+    It 'keeps every node of the walk once, in the order of the walk' {
+        # What puts a merged union back into document order. A container and the node it holds start
+        # at one offset, so only the walk itself knows which comes first.
+        $t = Tree 'function F { if ($a) { 1 } }; $x.Where({ $_ })'
         Confirm-PSCxAstIndex -Root $t
-        $script:PSCxOrderCache[$t] | Should-Be 0
+        $walk = @($t.FindAll({ $true }, $true))
+        $walk.Count | Should-BeGreaterThan 10
+        $script:PSCxNodeList.Count | Should-Be $walk.Count
+        for ($i = 0; $i -lt $walk.Count; $i++) {
+            [object]::ReferenceEquals($script:PSCxNodeList[$i], $walk[$i]) | Should-BeTrue -Because "node $i"
+        }
+    }
+
+    It 'holds nothing of the last file once cleared' {
+        # Memory, not correctness: a gate over a large tree must not keep every node it has seen.
+        $t = Tree '1 | ForEach-Object { 1 }'
+        (Get-PSCxFlowNode -Ast $t).Count | Should-Be 1
+        Clear-PSCxAstCache
+        $script:PSCxNodeList.Count | Should-Be 0
+        $script:PSCxFlowNodeCache | Should-BeNull
     }
 
     It 'rebuilds when asked about a different tree, and not when asked twice about one' {
@@ -861,6 +928,77 @@ class D : B { D([int]$x) : base($x) { } }'
         [System.Management.Automation.Language.ContinueStatementAst]
         Test-PSCxAssignable -Type $want -Candidate ([System.Management.Automation.Language.ContinueStatementAst]) |
             Should-BeTrue
+    }
+}
+
+Describe 'Get-PSCxFlowNode' {
+    It 'finds the cmdlets and the methods together, in document order, and nothing else' {
+        $t = Tree '$x.Where({ $_ }); $x | % { Get-Item $_ }; $x.Add(1); $x.ForEach({ $_ }); $x | Where-Object { $_ }'
+        (@(Get-PSCxFlowNode -Ast $t | ForEach-Object { $_ } | ForEach-Object { $_.Extent.StartOffset }) -join ',') |
+            Should-Be '0,23,53,78'
+    }
+
+    It 'returns an array for none and for one' {
+        # -is [array], never .Count, for the reason the lookups below give.
+        foreach ($case in @{ Code = 'Get-Item x'; Count = 0 }, @{ Code = '1 | % { 1 }'; Count = 1 }) {
+            $t = Tree $case.Code
+            foreach ($i in 1, 2) {
+                $r = Get-PSCxFlowNode -Ast $t
+                $r -is [array] | Should-BeTrue -Because "ask $i of '$($case.Code)'"
+                $r.Count | Should-Be $case.Count
+            }
+        }
+    }
+
+    It 'remembers the answer for one tree, and drops it for the next' {
+        # The second half is the wrong number: the previous file's calls, scored in this one.
+        $first = Tree '1 | % { 1 }'
+        Get-PSCxFlowNode -Ast $first | Out-Null
+        $script:PSCxFlowNodeCache = @('planted')
+        (Get-PSCxFlowNode -Ast $first)[0] | Should-Be 'planted'
+        $second = Tree 'if ($x) { 1 }; 1 | Where-Object { 1 }'
+        $r = Get-PSCxFlowNode -Ast $second
+        $r.Count | Should-Be 1
+        $r[0].GetCommandName() | Should-Be 'Where-Object'
+    }
+}
+
+Describe 'Get-PSCxSelfCallCandidate' {
+    # A sieve in front of Test-PSCxSelfCall. What it wrongly lets through costs time; what it wrongly
+    # holds back is a recursion nobody counts, so both sides are pinned.
+    BeforeAll {
+        function script:Candidate { param([string]$Code)
+            return (@(Get-PSCxSelfCallCandidate -Ast (Tree $Code) | ForEach-Object { $_.Extent.Text }) -join ' | ')
+        }
+    }
+
+    It 'lets through <Name>' -ForEach @(
+        @{ Name = 'a call to the function'; Code = 'function Get-Thing { Get-Thing }'; Call = 'Get-Thing' }
+        @{ Name = 'a call in other capitals'; Code = 'function Get-Thing { GET-thing }'; Call = 'GET-thing' }
+        @{ Name = 'a module-qualified, scoped call'; Code = 'function Get-Thing { MyMod\script:Get-Thing }'; Call = 'MyMod\script:Get-Thing' }
+        @{ Name = 'a call to a function defined with a scope modifier'; Code = 'function global:Get-Thing { Get-Thing }'; Call = 'Get-Thing' }
+        @{ Name = 'a command with no name'; Code = '& $cmd'; Call = '& $cmd' }
+        @{ Name = 'a script path'; Code = './Get-Self.ps1 1'; Call = './Get-Self.ps1 1' }
+        @{ Name = 'a quoted script path'; Code = "& '.\Get-Self.ps1'"; Call = "& '.\Get-Self.ps1'" }
+        @{ Name = 'a variable path written as plain text'; Code = "& '`$PSCommandPath'"; Call = "& '`$PSCommandPath'" }
+    ) {
+        Candidate $Code | Should-Be $Call
+    }
+
+    It 'holds back a command that names no function of the file' {
+        # With one kept in the same call, so an empty answer cannot pass.
+        Candidate 'function Get-Thing { Get-Item x; Get-Thing; MyMod\Get-Other; a.exe }' | Should-Be 'Get-Thing'
+    }
+
+    It 'compares names as -eq does, whatever the culture' {
+        # In Turkish, I and i are different letters to a comparison that follows the culture -- the
+        # one a hashtable literal can make -- and the call would be held back.
+        $before = [cultureinfo]::CurrentCulture
+        try {
+            [cultureinfo]::CurrentCulture = [cultureinfo]::new('tr-TR')
+            Candidate 'function Find-Item { FIND-ITEM }' | Should-Be 'FIND-ITEM'
+        }
+        finally { [cultureinfo]::CurrentCulture = $before }
     }
 }
 

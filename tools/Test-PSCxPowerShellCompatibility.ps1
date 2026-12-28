@@ -90,6 +90,23 @@ function Get-Simple {
     $deep += '}'
     Set-Content -LiteralPath (Join-Path $src 'Deep.ps1') -Value ($deep -join [Environment]::NewLine) -Encoding utf8
 
+    # One of each question the index answers through .NET or by walking up the tree, where a host could
+    # differ: code in a base() call, both spellings of a flow command, a labelled jump, recursion.
+    Set-Content -LiteralPath (Join-Path $src 'Shapes.ps1') -Encoding utf8 -Value @'
+class Shape : System.Exception {
+    Shape($x) : base($(if ($x) { if ($x -gt 1) { 'a' } else { 'b' } })) { }
+    [int] Next([int]$n) { if ($n) { return $this.Next($n - 1) } return 0 }
+}
+function Get-Shape {
+    param($x)
+    :outer foreach ($i in $x) {
+        $i | Where-Object { $_ } | ForEach-Object { if ($_) { Get-Shape $_ } }
+        if ($i.Where({ $_ })) { continue outer }
+        break outer
+    }
+}
+'@
+
     return $src
 }
 

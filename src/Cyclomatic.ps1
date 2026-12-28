@@ -45,11 +45,7 @@ function Get-PSCxCycFlowCommandRow {
     [OutputType([pscustomobject])]
     [CmdletBinding()]
     param([Parameter(Mandatory)] $Ast)
-    # Test-PSCxFlowCommand answers False for anything that is not a command or a member call, so
-    # asking the index for those two kinds and testing them is the same set in the same order --
-    # at the cost of the calls in the file rather than every node in it.
-    foreach ($n in (Get-PSCxNodeByKind -Ast $Ast -Type ([System.Management.Automation.Language.CommandAst], [System.Management.Automation.Language.InvokeMemberExpressionAst]))) {
-        if (-not (Test-PSCxFlowCommand -Node $n)) { continue }
+    foreach ($n in (Get-PSCxFlowNode -Ast $Ast)) {
         [pscustomobject]@{ Key = Get-PSCxUnitKey -Node $n; Construct = 'flow-command'; Line = $n.Extent.StartLineNumber; Amount = 1 }
     }
 }
