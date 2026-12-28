@@ -22,6 +22,8 @@
             ReleaseNotes = 'PSComplexity 0.7.3
 
 - The gate refuses a changed file it did not read.
+- Code in a constructor''s base(...) call now scores in that constructor.
+- The metric version is now 3, so a committed baseline has to be written again.
 
 Full release notes: https://github.com/Fortigi/PSComplexity/releases/tag/v0.7.3'
         }

@@ -225,10 +225,17 @@ function Initialize-PSCxAstIndex {
         # is a root by definition. The root is still grouped below: a bucket that silently
         # omitted it would be a whole-tree query that is not one.
         if ($null -eq $p) { continue }
-        # A parent the walk never returned is asked directly. There is one: the base() call
-        # PowerShell synthesises for a class constructor -- FindAll yields its arguments but not
-        # the call itself, so this table has never heard of it.
-        $parentType = ($typeOf[$p] ?? $p.GetType()).Name
+        # A parent the walk never returned has no answers to inherit, and reading them anyway gives
+        # those of top-level code. There is one: a constructor's base() call -- FindAll yields its
+        # arguments but not the call itself -- so the arguments take the answers of the nearest
+        # ancestor the walk did return, which is inside the constructor. Passing over the call
+        # loses nothing: it is neither a body owner nor a nesting level.
+        $parentType = $typeOf[$p]
+        while ($null -eq $parentType) {
+            $p = $p.Parent
+            $parentType = $typeOf[$p]
+        }
+        $parentType = $parentType.Name
         if ($script:PSCxUnitBoundaryTypeIndex[$parentType]) {
             $script:PSCxBoundaryCache[$n] = Resolve-PSCxUnitBoundary -Boundary $p
             $script:PSCxNestingCache[$n] = 0

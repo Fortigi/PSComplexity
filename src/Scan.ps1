@@ -69,7 +69,9 @@ function Get-PSCxSourceFile {
 # 2: the .ForEach() and .Where() methods score as the cmdlets do (#159).
 #    Unreleased with it: recursion through ${function:Name}, $MyInvocation, and a script calling
 #    itself (#182).
-$script:PSCxMetricVersion = 2
+# 3: code in the arguments of a constructor's base() call scores in the constructor, not in the
+#    script body (#241).
+$script:PSCxMetricVersion = 3
 
 function Get-PSCxWorkingRoot {
     # Where the caller is standing, as a FILE-SYSTEM path: the root every File is made relative to.

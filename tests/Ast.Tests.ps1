@@ -552,11 +552,36 @@ Describe 'the AST index' {
         Initialize-PSCxAstIndex -Root $t
         $orphans = @($t.FindAll({ param($x) $x.Parent -is [System.Management.Automation.Language.BaseCtorInvokeMemberExpressionAst] }, $true))
         $orphans.Count | Should-BeGreaterThan 0
-        # The constructor's real body is indexed like any other. The orphans themselves are
-        # generated arguments that score nothing; their unit is whatever it always was, and a
-        # change made for speed is not the place to move it.
+        # They belong to the constructor, and so does its real body.
+        (@($orphans | ForEach-Object { Bare (Get-PSCxUnitKey -Node $_) } | Sort-Object -Unique) -join '|') | Should-Be 'C.C'
         Get-PSCxUnitKey -Node @(Nodes $t 'IfStatementAst')[0] | Should-BeLikeString 'C.C@*'
         Get-PSCxNesting -Node @(Nodes $t 'ConstantExpressionAst')[0] | Should-Be 1
+    }
+
+    It 'gives code in a base() call to its constructor, at the depth it has there: <Name> (#241)' -ForEach @(
+        @{ Name = 'one if'; Unit = 'B.B'; Depth = 0
+            Code = 'class B : A { B($x) : base($(if ($x) { 1 })) { } }' }
+        @{ Name = 'an if inside an if'; Unit = 'B.B'; Depth = 1
+            Code = 'class B : A { B($x) : base($(if ($a) { if ($x) { 1 } })) { } }' }
+        @{ Name = 'an if inside a script block'; Unit = 'B.B'; Depth = 1
+            Code = 'class B : A { B($x) : base({ if ($x) { 1 } }) { } }' }
+        @{ Name = 'over several lines, in the second argument'; Unit = 'B.B'; Depth = 0
+            Code = 'class B : A {', '  B($x) : base(', '    1,', '    $(if ($x) { 1 })', '  ) { }', '}' -join "`n" }
+        @{ Name = 'a class defined inside a function and an if'; Unit = 'F/B.B'; Depth = 0
+            Code = 'function F { if ($a) { class B : A { B($x) : base($(if ($x) { 1 })) { } } } }' }
+        @{ Name = 'a function defined in the argument'; Unit = 'B.B/G'; Depth = 0
+            Code = 'class B : A { B($x) : base($(if ($a) { function G { if ($x) { 1 } } })) { } }' }
+    ) {
+        $inner = @(Nodes (Tree $Code) 'IfStatementAst')[-1]
+        Bare (Get-PSCxUnitKey -Node $inner) | Should-Be $Unit
+        Get-PSCxNesting -Node $inner | Should-Be $Depth
+    }
+
+    It 'leaves code beside the class in the script body' {
+        # Paired with the cases above: an index that gave every orphan-like node to the last
+        # constructor would pass them.
+        $t = Tree 'class B : A { B($x) : base($(if ($x) { 1 })) { } }; if ($y) { 2 }'
+        Get-PSCxUnitKey -Node @(Nodes $t 'IfStatementAst')[-1] | Should-Be '<script-body>'
     }
 
     It 'finds the root from a node buried deep in the tree' {
