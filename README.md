@@ -526,6 +526,12 @@ change *deleted* is refused the same way, because there is nothing left to measu
 `--diff-filter=d` in the examples is for. Only `.ps1` and `.psm1` entries are checked: a deleted
 README changes no answer.
 
+**So is a changed PowerShell file under your path that was not read.** Without `-Recurse` only the
+files directly in a directory are read, so a change in `src/sub` was never measured by a gate on
+`./src`, and passed. Add `-Recurse`. A changed file outside the paths you gate is still left out, and so
+is one your config excludes. To gate only the top folder on purpose, exclude the subdirectories in
+`.pscomplexity.json`.
+
 **A filtered run says so.** The gate prints nothing when it passes, so a diff-scoped pass and a
 whole-tree pass would otherwise look identical:
 
@@ -565,8 +571,8 @@ if (-not (Test-PSComplexity ./src -Recurse -ChangedDiff $diff)) {
   unified diff works.
 - **The same refusals as `-ChangedFile`.** An empty diff is refused, because a failed `git diff`
   prints nothing. So is text that is not a diff (a list of file names belongs to `-ChangedFile`), a
-  PowerShell file the diff names that is not there from the current directory, and giving both
-  parameters. A diff that changes no PowerShell passes.
+  PowerShell file the diff names that is not there from the current directory or was not read, and
+  giving both parameters. A diff that changes no PowerShell passes.
 - **The policy still sees the whole file.** Acceptances and baseline entries for the changed files
   are checked against every unit in them, so a stale one fails the run as it would on the whole
   tree. `-UpdateBaseline` is refused with either parameter.

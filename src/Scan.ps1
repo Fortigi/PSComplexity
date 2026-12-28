@@ -392,6 +392,75 @@ function Get-PSCxUnmatchedPathFault {
         'which reads as a stronger claim than it is. Fix the path, or stop naming it.')
 }
 
+function Get-PSCxPathDirectory {
+    # The directories the given paths name, as full paths: a directory itself, and the directories a
+    # wildcard matches. Read as Get-PSCxSourceFile reads a path: literally when it exists, else as a
+    # wildcard. A path that names files, or nothing, gives none.
+    [OutputType([string])]
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [string[]]$Path)
+    foreach ($p in $Path) {
+        $item = @()
+        if (Test-Path -LiteralPath $p) { $item = @(Get-Item -LiteralPath $p -Force) }
+        elseif (Test-Path -Path $p) { $item = @(Get-Item -Path $p -Force) }
+        foreach ($i in $item) { if ($i.PSIsContainer) { $i.FullName } }
+    }
+}
+
+function Get-PSCxUnreadChange {
+    # The changed PowerShell files that lie under a given path and that the walk never reached, as a
+    # record names a File. Without -Recurse only a directory's own files are read, so a change one
+    # folder down is in the list, under the path, and unmeasured.
+    #
+    # Per FILE, not by unit count: a run that read one changed file and missed another measures
+    # plenty. A file outside every given path is not listed -- the caller chose what to gate -- and
+    # neither is one the config excludes, whether or not the walk got as far as excluding it.
+    #
+    # Reached is asked in the form the walk matches the changed set in, so a file that was measured is
+    # never listed, however the caller spelled it.
+    [OutputType([string])]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [string[]]$Path,
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [System.Collections.Generic.HashSet[string]]$ChangedSet,
+        # Every file the walk reached, as full paths.
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [System.Collections.Generic.HashSet[string]]$Seen,
+        [Parameter(Mandatory)] [string]$Root,
+        [Parameter(Mandatory)] [System.StringComparison]$PathComparison,
+        $Exclude
+    )
+    $reached = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::FromComparison($PathComparison))
+    foreach ($s in $Seen) { [void]$reached.Add((Get-PSCxRelativePath -Path $s -Root $Root -PathComparison $PathComparison)) }
+    $directory = @(Get-PSCxPathDirectory -Path $Path)
+    foreach ($file in $ChangedSet) {
+        if ($reached.Contains($file) -or [System.IO.Path]::GetExtension($file) -notin '.ps1', '.psm1') { continue }
+        $full = [System.IO.Path]::GetFullPath($file, $Root)
+        # Relative to a directory it is under, and still a full path for one it is not.
+        $under = @($directory | Where-Object {
+                -not [System.IO.Path]::IsPathRooted((Get-PSCxRelativePath -Path $full -Root $_ -PathComparison $PathComparison)) })
+        if ($under.Count -eq 0) { continue }
+        # A list of its own: Scope.Excluded names only files the run would otherwise have measured.
+        if (Test-PSCxSelectedFile -File $full -Root $Root -PathComparison $PathComparison -Exclude $Exclude `
+                -Excluded ([System.Collections.Generic.List[string]]::new())) { $file }
+    }
+}
+
+function Get-PSCxUnreadChangeFault {
+    # Why a run cannot vouch for a change it did not read, as text. Nothing when it read all of it.
+    [OutputType([string])]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [string[]]$File,
+        [switch]$Recurse
+    )
+    if ($File.Count -eq 0) { return $null }
+    $fix = $Recurse ?
+        'Subdirectories were read, but not through a link to a directory: give that directory as a path of its own.' :
+        'Add -Recurse, which reads subdirectories too.'
+    return ("Refusing to vouch for $($File.Count) changed PowerShell file(s) under the path(s) given that were " +
+        "not read: $($File -join ', '). $fix To leave them out on purpose, exclude them in .pscomplexity.json.")
+}
+
 function Get-PSCxEmptyScanFault {
     # Why a run that measured nothing cannot be believed, or $null when it can.
     #
@@ -445,13 +514,16 @@ function Get-PSCxSubsetNotice {
 function Get-PSCxScanFault {
     # Why this measurement cannot be gated on at all, as text. Nothing when it can.
     #
-    # Both scan-level refusals in ONE place, in the order they have to fire, because that order is
+    # Every scan-level refusal in ONE place, in the order they have to fire, because that order is
     # a decision rather than a detail. Every path wrong measures nothing and is answered by the
     # count rule, which carries the -Recurse hint; SOME paths wrong measures plenty and is
     # answered by the path rule. Reversed, the count rule could never fire -- and a rule that
     # cannot fire looks exactly like a rule that keeps passing.
     #
-    # Written here rather than as two consecutive ifs in Test-PSComplexity for the reason that
+    # A change that was not read comes last: a path that is not there may be why, and is the fault to
+    # fix first.
+    #
+    # Written here rather than as consecutive ifs in Test-PSComplexity for the reason that
     # command keeps every other decision out of itself: it is a thin predicate, and the ordering
     # is now something a test can hold rather than something a reader has to infer from statement
     # order.
@@ -466,7 +538,9 @@ function Get-PSCxScanFault {
     $empty = Get-PSCxEmptyScanFault -UnitCount @($Scan.Units).Count -Path $Path `
         -Recurse:$Recurse -Filtered $Filtered
     if ($empty) { return $empty }
-    return Get-PSCxUnmatchedPathFault -Unmatched @($Scan.Unmatched)
+    $unmatched = Get-PSCxUnmatchedPathFault -Unmatched @($Scan.Unmatched)
+    if ($unmatched) { return $unmatched }
+    return Get-PSCxUnreadChangeFault -File @($Scan.UnreadChange) -Recurse:$Recurse
 }
 
 function Assert-PSCxChangedFile {
@@ -980,7 +1054,12 @@ function Get-PSCxScan {
     # where every consumer expects a list -- and the report then serialised it as one, which the
     # published schema rejects. Same trap as returning an empty HashSet.
     $changed = $null
-    if ($null -ne $changedSet) { $changed = [string[]]@($changedSet | Sort-Object) }
+    $unread = @()
+    if ($null -ne $changedSet) {
+        $changed = [string[]]@($changedSet | Sort-Object)
+        $unread = @(Get-PSCxUnreadChange -Path $Path -ChangedSet $changedSet -Seen $seen -Root $root `
+                -PathComparison $pathComparison -Exclude $Exclude | Sort-Object)
+    }
     # Sorted by file for the report, each file's hunks as the diff gave them.
     $lineScope = $null
     if ($null -ne $changedLine) {
@@ -998,6 +1077,9 @@ function Get-PSCxScan {
         # found and not measured and a path never found at all are answered by different fixes,
         # and an aggregate that cannot say which it hit is the shape this project distrusts.
         Unmatched     = @($unmatched)
+        # Changed PowerShell files under a given path that the walk did not reach. Empty for a
+        # whole-tree run, which has no list to hold against what was read.
+        UnreadChange  = $unread
         Scope         = [pscustomobject]@{
             Path        = @($Path)
             Recurse     = [bool]$Recurse
