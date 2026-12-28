@@ -136,7 +136,7 @@ Describe 'Cognitive complexity - class members' {
     It 'labels method recursion as recursion, as function recursion is (#157)' {
         # It said 'unknown' in -Detailed, the one construct with no name.
         $ast = [System.Management.Automation.Language.Parser]::ParseInput('class C { [int] Walk($o) { return $this.Walk($o.Next) } }', [ref]$null, [ref]$null)
-        (@(Get-PSCxCogMethodRecursionRow -Ast $ast | ForEach-Object Construct) -join ',') | Should-Be 'recursion'
+        (@(Get-PSCxCogMethodRecursionRow -Index (Get-PSCxFileIndex -Ast $ast) | ForEach-Object Construct) -join ',') | Should-Be 'recursion'
     }
 
     It 'counts a static method calling itself through the class name' {
@@ -413,8 +413,8 @@ function T {
     AfterAll { Remove-Item $script:AttrFile -Force -ErrorAction SilentlyContinue }
 
     It 'names the construct on every row' {
-        $rows = @(Get-PSCxCogIfRow -Ast $script:AttrAst) + @(Get-PSCxCogBlockRow -Ast $script:AttrAst) +
-                @(Get-PSCxCogBooleanRow -Ast $script:AttrAst)
+        $rows = @(Get-PSCxCogIfRow -Index (Get-PSCxFileIndex -Ast $script:AttrAst)) + @(Get-PSCxCogBlockRow -Index (Get-PSCxFileIndex -Ast $script:AttrAst)) +
+                @(Get-PSCxCogBooleanRow -Index (Get-PSCxFileIndex -Ast $script:AttrAst))
         $unnamed = @($rows | Where-Object { [string]::IsNullOrWhiteSpace($_.Construct) })
         $unnamed.Count | Should-Be 0
         # And the names are the ones a reader would expect, not a placeholder.
@@ -426,8 +426,8 @@ function T {
         # The `if` is on line 4 of the fixture and the `foreach` on line 3. Without a line a
         # diagnostic can only point at a unit, which is what the SARIF half of #5 needs and
         # cannot get from a per-unit total.
-        (@(Get-PSCxCogIfRow -Ast $script:AttrAst)[0]).Line | Should-Be 4
-        (@(Get-PSCxCogBlockRow -Ast $script:AttrAst)[0]).Line | Should-Be 3
+        (@(Get-PSCxCogIfRow -Index (Get-PSCxFileIndex -Ast $script:AttrAst))[0]).Line | Should-Be 4
+        (@(Get-PSCxCogBlockRow -Index (Get-PSCxFileIndex -Ast $script:AttrAst))[0]).Line | Should-Be 3
     }
 
     It 'groups every row under the unit that produced it' {
@@ -435,7 +435,7 @@ function T {
         # only the LAST one, and a fixture whose unit has a single increment cannot tell the
         # two apart. The full breakdown is asserted rather than the count, so a row landing
         # under the wrong key fails here too.
-        $map = Get-PSCxContributionMap -Row @(Get-PSCxCognitiveRow -Ast $script:AttrAst)
+        $map = Get-PSCxContributionMap -Row @(Get-PSCxCognitiveRow -Index (Get-PSCxFileIndex -Ast $script:AttrAst))
         $unit = @($map.Keys | Where-Object { $_ -notlike '<script-body>*' })[0]
         (@($map[$unit] | ForEach-Object { "$($_.Construct)@$($_.Line)+$($_.Amount)" }) -join ' ') |
             Should-Be 'block@3+1 if@4+2 boolean-run@4+1'
@@ -450,7 +450,7 @@ function T {
         @{ Name = 'a ternary before an if'; Code = 'function T { param($a) $x = $a ? 1 : 2; if ($a) { 1 } }'; Expected = 'ternary,if' }
     ) {
         $ast = [System.Management.Automation.Language.Parser]::ParseInput($Code, [ref]$null, [ref]$null)
-        $map = Get-PSCxContributionMap -Row @(Get-PSCxCognitiveRow -Ast $ast)
+        $map = Get-PSCxContributionMap -Row @(Get-PSCxCognitiveRow -Index (Get-PSCxFileIndex -Ast $ast))
         $unit = @($map.Keys | Where-Object { $_ -notlike '<script-body>*' })[0]
         (@($map[$unit] | ForEach-Object Construct) -join ',') | Should-Be $Expected
     }
@@ -458,10 +458,10 @@ function T {
     It 'breaks a tie at one column by construct name, so the order never depends on the collectors' {
         # A ternary whose condition is a boolean run: both start at `$a`.
         $ast = [System.Management.Automation.Language.Parser]::ParseInput('function T { param($a, $b) $a -and $b ? 1 : 2 }', [ref]$null, [ref]$null)
-        $map = Get-PSCxContributionMap -Row @(Get-PSCxCognitiveRow -Ast $ast)
+        $map = Get-PSCxContributionMap -Row @(Get-PSCxCognitiveRow -Index (Get-PSCxFileIndex -Ast $ast))
         $unit = @($map.Keys | Where-Object { $_ -notlike '<script-body>*' })[0]
         (@($map[$unit] | ForEach-Object Construct) -join ',') | Should-Be 'boolean-run,ternary'
-        $rows = @(Get-PSCxCognitiveRow -Ast $ast)
+        $rows = @(Get-PSCxCognitiveRow -Index (Get-PSCxFileIndex -Ast $ast))
         [array]::Reverse($rows)
         $reversed = Get-PSCxContributionMap -Row $rows
         (@($reversed[$unit] | ForEach-Object Construct) -join ',') | Should-Be 'boolean-run,ternary'
@@ -469,7 +469,7 @@ function T {
 
     It 'publishes Line, Construct and Amount only -- the column is a sort key, not a field' {
         $ast = [System.Management.Automation.Language.Parser]::ParseInput('function T { param($a) if ($a) { 1 } }', [ref]$null, [ref]$null)
-        $map = Get-PSCxContributionMap -Row @(Get-PSCxCognitiveRow -Ast $ast)
+        $map = Get-PSCxContributionMap -Row @(Get-PSCxCognitiveRow -Index (Get-PSCxFileIndex -Ast $ast))
         $unit = @($map.Keys | Where-Object { $_ -notlike '<script-body>*' })[0]
         ($map[$unit][0].PSObject.Properties.Name -join ',') | Should-Be 'Line,Construct,Amount'
     }
@@ -497,7 +497,7 @@ function T {
 '@ -Encoding utf8
         try {
             $ast = [System.Management.Automation.Language.Parser]::ParseFile($file, [ref]$null, [ref]$null)
-            $map = Get-PSCxContributionMap -Row @(Get-PSCxCognitiveRow -Ast $ast)
+            $map = Get-PSCxContributionMap -Row @(Get-PSCxCognitiveRow -Index (Get-PSCxFileIndex -Ast $ast))
             $unit = @($map.Keys | Where-Object { $_ -notlike '<script-body>*' })[0]
             (@($map[$unit] | ForEach-Object { "$($_.Construct)@$($_.Line)+$($_.Amount)" }) -join ' ') |
                 Should-Be 'block@3+1 if@4+2 elseif@6+1 elseif@8+1 else@10+1'
@@ -508,15 +508,15 @@ function T {
     It 'gives an if with no other clause exactly one row' {
         # The other side of the loop above: an if alone must not grow an elseif or else row.
         $ast = [System.Management.Automation.Language.Parser]::ParseInput('function T { param($a) if ($a) { 1 } }', [ref]$null, [ref]$null)
-        (@(Get-PSCxCogIfRow -Ast $ast | ForEach-Object Construct) -join ',') | Should-Be 'if'
+        (@(Get-PSCxCogIfRow -Index (Get-PSCxFileIndex -Ast $ast) | ForEach-Object Construct) -join ',') | Should-Be 'if'
     }
 
     It 'accounts for exactly the points the summed map reports' {
         # The two projections over the same rows have to agree. This is what a consumer relies
         # on when it reads a breakdown next to a score -- and it is the check that fails if the
         # grouping drops a row on the way, which the summed map would not notice.
-        $map = Get-PSCxContributionMap -Row @(Get-PSCxCognitiveRow -Ast $script:AttrAst)
-        $sums = Get-PSCxCognitiveMap -Row @(Get-PSCxCognitiveRow -Ast $script:AttrAst) -UnitTable (Get-PSCxUnitTable -Ast $script:AttrAst)
+        $map = Get-PSCxContributionMap -Row @(Get-PSCxCognitiveRow -Index (Get-PSCxFileIndex -Ast $script:AttrAst))
+        $sums = Get-PSCxCognitiveMap -Row @(Get-PSCxCognitiveRow -Index (Get-PSCxFileIndex -Ast $script:AttrAst)) -UnitTable (Get-PSCxUnitTable -Index (Get-PSCxFileIndex -Ast $script:AttrAst))
         $unit = @($sums.Keys | Where-Object { $_ -notlike '<script-body>*' })[0]
         (($map[$unit] | Measure-Object Amount -Sum).Sum) | Should-Be $sums[$unit]
     }
@@ -525,14 +525,14 @@ function T {
         # The decision-free unit is absent HERE and empty at the published boundary. Two
         # different jobs: this map answers "which rows exist", and Measure-PSComplexity turns
         # a missing key into an empty list so a consumer never has to tell absent from empty.
-        $map = Get-PSCxContributionMap -Row @(Get-PSCxCognitiveRow -Ast $script:AttrAst)
+        $map = Get-PSCxContributionMap -Row @(Get-PSCxCognitiveRow -Index (Get-PSCxFileIndex -Ast $script:AttrAst))
         @($map.Keys | Where-Object { $_ -like '<script-body>*' }).Count | Should-Be 0
     }
 
     It 'leaves the summed map exactly as it was' {
         # The point of keeping the maps as projections: the published number must not move
         # because the intermediate representation grew a field.
-        $map = Get-PSCxCognitiveMap -Row @(Get-PSCxCognitiveRow -Ast $script:AttrAst) -UnitTable (Get-PSCxUnitTable -Ast $script:AttrAst)
+        $map = Get-PSCxCognitiveMap -Row @(Get-PSCxCognitiveRow -Index (Get-PSCxFileIndex -Ast $script:AttrAst)) -UnitTable (Get-PSCxUnitTable -Index (Get-PSCxFileIndex -Ast $script:AttrAst))
         $unit = @($map.Keys | Where-Object { $_ -notlike '<script-body>*' })[0]
         # foreach(1) + if(1 + 1 nesting) + boolean run(1) = 4
         $map[$unit] | Should-Be 4

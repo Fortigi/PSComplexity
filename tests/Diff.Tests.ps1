@@ -227,7 +227,7 @@ Describe 'Get-PSCxChangedUnit' {
 
     It 'finds the units of real source by their keys' {
         $code = "function Outer {`n  function Inner {`n    1`n  }`n  2`n}`n`$x = 1"
-        $spans = Get-PSCxUnitSpan -Ast ([System.Management.Automation.Language.Parser]::ParseInput($code, [ref]$null, [ref]$null))
+        $spans = Get-PSCxUnitSpan -Index (Get-PSCxFileIndex -Ast ([System.Management.Automation.Language.Parser]::ParseInput($code, [ref]$null, [ref]$null)))
         $inner = @($spans.Keys | Where-Object { $_ -like '*Inner*' })[0]
         @(Get-PSCxChangedUnit -Span $spans -Hunk @(Hunk 3 1)) | Should-BeCollection @($inner)
         @(Get-PSCxChangedUnit -Span $spans -Hunk @(Hunk 7 1)) | Should-BeCollection @('<script-body>')

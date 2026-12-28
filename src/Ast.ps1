@@ -84,59 +84,6 @@ $script:PSCxUnitBoundaryTypeIndex = @{}
 foreach ($t in $script:PSCxUnitBoundaryTypes) { $script:PSCxUnitBoundaryTypeIndex[$t] = $true }
 
 
-# Per-node answers, remembered for the file being measured.
-#
-# Get-PSCxUnitBoundary and Get-PSCxNesting are asked once per matched node, from a dozen sites. Each
-# answer is worked out from the parent's, so remembering every one on the way keeps a deeply nested
-# file linear: walking the whole ancestor chain per node is quadratic, and measured 1.84s of CPU for
-# 3 KB of source nested 200 deep.
-#
-# Keyed on the node OBJECT: two AST nodes with identical content are different nodes and must not
-# collide, so entries from one parse can never answer a question about another.
-#
-# The default comparer already gives that, and passing one explicitly is what NOT to do here. Ast
-# overrides neither Equals nor GetHashCode, so EqualityComparer<object>.Default is identity;
-# naming ReferenceEqualityComparer to say so costs a .NET 5 type and raises this module's floor
-# from PowerShell 7.0 to 7.1 in exchange for nothing. tests/Ast.Tests.ps1 pins the assumption with
-# two structurally identical trees that must stay apart -- if Ast ever gains value equality, that
-# test is what fails.
-#
-# Cleared per file by Clear-PSCxAstCache. Without that the tables grow for the life of the process,
-# which for a gate over a large tree is every node of every file.
-$script:PSCxBoundaryCache = [System.Collections.Generic.Dictionary[object, object]]::new()
-$script:PSCxNestingCache = [System.Collections.Generic.Dictionary[object, object]]::new()
-
-# Every node of the file in document order, and the same nodes bucketed by their runtime type.
-#
-# One walk answers every "find me the nodes of type X" question the metrics ask. They ask it dozens
-# of times per file, and a walk of its own for each would invoke a PowerShell predicate per node.
-#
-# Keyed by [type] rather than by name so an assignability query can be answered without
-# reconstructing types from strings; PSCxTypeNameCache holds the SAME lists under the exact type
-# name, for the callers that mean GetType().Name -eq rather than -is. Two spellings of one
-# question, kept apart on purpose: they differ the moment a construct gains a subclass, and
-# InvokeMemberExpressionAst already has one.
-#
-# PSCxNodeList is what puts a query spanning more than one bucket back into document order. FindAll
-# returns pre-order, and the rows -Detailed publishes are read in that order, so a union that
-# merged buckets end-to-end would reorder two increments on one line.
-#
-# The name table takes the DEFAULT comparer, for the reason the boundary and nesting tables above
-# do. Every type named here predates .NET Core 3.1, which is what PowerShell 7.0 runs.
-$script:PSCxTypeCache = [System.Collections.Generic.Dictionary[type, object]]::new()
-$script:PSCxTypeNameCache = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::Ordinal)
-$script:PSCxKindCache = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::Ordinal)
-$script:PSCxNodeList = [System.Management.Automation.Language.Ast[]]@()
-$script:PSCxNameCache = [System.Collections.Generic.Dictionary[object, object]]::new()
-
-# Which tree the caches describe, so the index is built once per file rather than once per ask.
-# A reference, never a value: two parses of one file are different trees and must not share an
-# index.
-$script:PSCxIndexedRoot = $null
-
-# The control-flow calls of the indexed file, or $null until a metric asks: both metrics score them.
-$script:PSCxFlowNodeCache = $null
-
 # Object.GetType as a delegate, so grouping a file's nodes by type runs no PowerShell per node.
 $script:PSCxGetType = [System.Delegate]::CreateDelegate(
     [System.Func[System.Management.Automation.Language.Ast, type]], [object].GetMethod('GetType'))
@@ -152,54 +99,63 @@ $script:PSCxScopeModifierPattern = '^(global|script|local|private):'
 # reads as a path. Recursion and the sieve in front of it both strip it, and must agree.
 $script:PSCxModuleQualifierPattern = '^[^\\/:.~][^\\/:]*\\'
 
-function Get-PSCxAstRoot {
-    # The top of the tree a node belongs to.
+function Get-PSCxFileIndex {
+    # Everything the metrics look up about ONE parsed file. The caller builds it once per file and
+    # passes it along, so nothing about a file outlives its measurement and no lookup can answer
+    # with the nodes of another file.
     #
-    # Asked once per query, not once per node: a walk to the top for every node is the difference
-    # between linear and quadratic here.
-    [OutputType([System.Management.Automation.Language.Ast])]
-    [CmdletBinding()]
-    param([Parameter(Mandatory)] $Node)
-    $r = $Node
-    while ($r.Parent) { $r = $r.Parent }
-    return $r
-}
-
-function Initialize-PSCxAstIndex {
-    # Walk the tree once and file every node by its type, which lets every "find the nodes of type X"
-    # question be a dictionary read instead of another traversal.
+    #   Node        every node, in document order
+    #   ByType      the same nodes, bucketed by runtime type
+    #   ByTypeName  the same buckets, under the type's exact name
+    #   Boundary    node -> its enclosing unit, $null for top-level code
+    #   Nesting     node -> its nesting depth
+    #   UnitName    unit -> its qualified name
+    #   FlowNode    the control-flow calls, or $null until a metric asks
+    #
+    # The first three are complete here; the rest are filled in as the metrics ask.
+    #
+    # Buckets by type and by name are two spellings of one question, kept apart on purpose: -is and
+    # GetType().Name -eq differ the moment a construct gains a subclass, and
+    # InvokeMemberExpressionAst already has one.
+    #
+    # The node tables are keyed on the node OBJECT: two nodes with identical content are different
+    # nodes and must not collide. The default comparer already gives that, and passing one
+    # explicitly is what NOT to do here. Ast overrides neither Equals nor GetHashCode, so
+    # EqualityComparer<object>.Default is identity; naming ReferenceEqualityComparer to say so costs
+    # a .NET 5 type and raises this module's floor from PowerShell 7.0 to 7.1 in exchange for
+    # nothing. tests/Ast.Tests.ps1 pins the assumption with two structurally identical functions that
+    # must stay apart -- if Ast ever gains value equality, that test is what fails.
     #
     # Not a line of PowerShell runs per NODE here, and that is what makes it cheap: a script block
     # as the predicate, or a loop over the result, costs microseconds each time, and a file has far
     # more nodes than any metric asks about. So FindAll and ToLookup are both handed .NET methods.
     #
-    # Unconditional: it REBUILDS. Confirm-PSCxAstIndex below is the idempotent entry point.
-    [OutputType([void])]
+    # Get-, not New-, for the reason Get-PSCxUnitRecord gives.
+    [OutputType([pscustomobject])]
     [CmdletBinding()]
-    param([Parameter(Mandatory)] $Root)
-    # The type-keyed tables describe ONE tree and must be emptied before another is walked.
-    # Boundary, nesting and name are keyed by node reference, so entries from two trees can sit
-    # side by side and neither can answer for the other; a bucket keyed by TYPE has no such
-    # protection, and a type only the previous tree held would hand back that file's nodes.
-    $script:PSCxTypeCache.Clear()
-    $script:PSCxTypeNameCache.Clear()
-    $script:PSCxKindCache.Clear()
-    $script:PSCxFlowNodeCache = $null
+    param([Parameter(Mandatory)] $Ast)
     # HashSet.Add is the predicate because it answers True for a node it has not seen, and FindAll
     # offers each node once -- so it accepts every one.
     $seen = [System.Collections.Generic.HashSet[System.Management.Automation.Language.Ast]]::new()
     $accept = [System.Delegate]::CreateDelegate([System.Func[System.Management.Automation.Language.Ast, bool]], $seen, 'Add')
-    $script:PSCxNodeList = [System.Linq.Enumerable]::ToArray($Root.FindAll($accept, $true))
+    $nodes = [System.Linq.Enumerable]::ToArray($Ast.FindAll($accept, $true))
+    $byType = [System.Collections.Generic.Dictionary[type, object]]::new()
+    $byTypeName = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::Ordinal)
     # A lookup keeps each group in source order, which is document order -- the order every query
     # and -Detailed rely on.
-    foreach ($group in [System.Linq.Enumerable]::ToLookup($script:PSCxNodeList, $script:PSCxGetType)) {
-        $script:PSCxTypeCache[$group.Key] = $group
-        $script:PSCxTypeNameCache[$group.Key.Name] = $group
+    foreach ($group in [System.Linq.Enumerable]::ToLookup($nodes, $script:PSCxGetType)) {
+        $byType[$group.Key] = $group
+        $byTypeName[$group.Key.Name] = $group
     }
-    # LAST, so a walk that throws part-way leaves the root unmarked and the next ask rebuilds it
-    # rather than reading a half-filled index. Nothing in the loop throws today; the ordering costs
-    # nothing and removes the question.
-    $script:PSCxIndexedRoot = $Root
+    return [pscustomobject]@{
+        Node       = $nodes
+        ByType     = $byType
+        ByTypeName = $byTypeName
+        Boundary   = [System.Collections.Generic.Dictionary[object, object]]::new()
+        Nesting    = [System.Collections.Generic.Dictionary[object, object]]::new()
+        UnitName   = [System.Collections.Generic.Dictionary[object, object]]::new()
+        FlowNode   = $null
+    }
 }
 
 function Initialize-PSCxNodePlace {
@@ -222,66 +178,29 @@ function Initialize-PSCxNodePlace {
     # Parent chain runs through it, so its arguments reach their constructor like any other code.
     [OutputType([void])]
     [CmdletBinding()]
-    param([Parameter(Mandatory)] $Node)
+    param([Parameter(Mandatory)] $Index, [Parameter(Mandatory)] $Node)
+    $boundary = $Index.Boundary
+    $nesting = $Index.Nesting
     $chain = [System.Collections.Generic.Stack[object]]::new()
-    for ($p = $Node; $null -ne $p -and $null -eq $script:PSCxNestingCache[$p]; $p = $p.Parent) { $chain.Push($p) }
+    for ($p = $Node; $null -ne $p -and $null -eq $nesting[$p]; $p = $p.Parent) { $chain.Push($p) }
     foreach ($n in $chain) {
         $p = $n.Parent
         # The root: top-level code, at no depth.
         if ($null -eq $p) {
-            $script:PSCxBoundaryCache[$n] = $null
-            $script:PSCxNestingCache[$n] = 0
+            $boundary[$n] = $null
+            $nesting[$n] = 0
             continue
         }
         $parentType = $p.GetType().Name
         if ($script:PSCxUnitBoundaryTypeIndex[$parentType]) {
-            $script:PSCxBoundaryCache[$n] = Resolve-PSCxUnitBoundary -Boundary $p
-            $script:PSCxNestingCache[$n] = 0
+            $boundary[$n] = Resolve-PSCxUnitBoundary -Boundary $p
+            $nesting[$n] = 0
             continue
         }
-        $script:PSCxBoundaryCache[$n] = $script:PSCxBoundaryCache[$p]
+        $boundary[$n] = $boundary[$p]
         $raises = $script:PSCxNestingTypeIndex[$parentType] ? 1 : 0
-        $script:PSCxNestingCache[$n] = $script:PSCxNestingCache[$p] + $raises
+        $nesting[$n] = $nesting[$p] + $raises
     }
-}
-
-function Confirm-PSCxAstIndex {
-    # Build the index for this tree unless it is already the one indexed.
-    #
-    # The bucket readers ask on EVERY query -- dozens per file -- and an unguarded rebuild there
-    # would cost more than the traversals the index replaces.
-    [OutputType([void])]
-    [CmdletBinding()]
-    param([Parameter(Mandatory)] $Root)
-    if ([object]::ReferenceEquals($script:PSCxIndexedRoot, $Root)) { return }
-    Initialize-PSCxAstIndex -Root $Root
-}
-
-
-function Clear-PSCxAstCache {
-    # Forget the per-node answers. Called once per file, before it is walked.
-    #
-    # Clear-, not Reset-: Reset is a state-changing verb, so PSUseShouldProcessForStateChangingFunctions
-    # demands -WhatIf support that emptying an in-memory cache has no use for. Clear- says the same
-    # thing and matches Get-PSCxUnitRecord's reason for not being New-.
-    #
-    # Correctness does not depend on this -- the keys are node references, so a stale entry can
-    # never be found by a different parse. Memory does: without it the tables hold every node of
-    # every file the process has seen.
-    [OutputType([void])]
-    [CmdletBinding()]
-    param()
-    $script:PSCxBoundaryCache.Clear()
-    $script:PSCxNestingCache.Clear()
-    $script:PSCxTypeCache.Clear()
-    $script:PSCxTypeNameCache.Clear()
-    $script:PSCxKindCache.Clear()
-    $script:PSCxNodeList = [System.Management.Automation.Language.Ast[]]@()
-    $script:PSCxFlowNodeCache = $null
-    $script:PSCxNameCache.Clear()
-    # The mark goes last and must go at all: leaving it set would let the next file read an index
-    # that has just been emptied, and every metric would come back zero with nothing raised.
-    $script:PSCxIndexedRoot = $null
 }
 
 function Resolve-PSCxUnitBoundary {
@@ -306,12 +225,12 @@ function Get-PSCxUnitBoundary {
     # second implementation: two ways to answer one question is how they come to disagree.
     [OutputType([System.Management.Automation.Language.Ast])]
     [CmdletBinding()]
-    param([Parameter(Mandatory)] $Node)
+    param([Parameter(Mandatory)] $Index, [Parameter(Mandatory)] $Node)
     # An indexer, not TryGetValue with a [ref]: every scoring row reaches this, and the [ref] form
     # costs 17us a call against well under 1us (#155). The DEPTH says whether the node is known,
     # because a boundary can be $null -- top-level code has none -- and a depth never is.
-    if ($null -eq $script:PSCxNestingCache[$Node]) { Initialize-PSCxNodePlace -Node $Node }
-    return $script:PSCxBoundaryCache[$Node]
+    if ($null -eq $Index.Nesting[$Node]) { Initialize-PSCxNodePlace -Index $Index -Node $Node }
+    return $Index.Boundary[$Node]
 }
 
 function Get-PSCxDisplayName {
@@ -375,17 +294,15 @@ function Get-PSCxUnitName {
     # display data.
     [OutputType([string])]
     [CmdletBinding()]
-    param([Parameter(Mandatory)] $Boundary)
+    param([Parameter(Mandatory)] $Index, [Parameter(Mandatory)] $Boundary)
     # Memoised on the boundary NODE, because this is a pure function of it and the metrics ask for
     # the same handful of names thousands of times: measured on a 200-function file, 4200 calls
     # produced 200 distinct names. Every collector calls Get-PSCxUnitKey once per matched node,
     # and each of those rebuilds a list, walks to the root and formats a string to arrive back at
     # a name the last node in the same unit already produced.
     #
-    # Reference-keyed and cleared per file, exactly like the boundary and nesting tables, so an
-    # entry from one parse can never answer a question about another.
     # An indexer: a name is never $null, so $null is the miss (#155).
-    $cachedName = $script:PSCxNameCache[$Boundary]
+    $cachedName = $Index.UnitName[$Boundary]
     if ($null -ne $cachedName) { return [string]$cachedName }
     $parts = [System.Collections.Generic.List[string]]::new()
     $parts.Add((Get-PSCxUnitOwnName -Boundary $Boundary))
@@ -404,17 +321,17 @@ function Get-PSCxUnitName {
         }
         $p = $p.Parent
     }
-    $script:PSCxNameCache[$Boundary] = '{0}@{1}' -f ($parts -join '/'), $Boundary.Extent.StartOffset
-    return [string]$script:PSCxNameCache[$Boundary]
+    $Index.UnitName[$Boundary] = '{0}@{1}' -f ($parts -join '/'), $Boundary.Extent.StartOffset
+    return [string]$Index.UnitName[$Boundary]
 }
 
 function Get-PSCxUnitKey {
     # Nearest enclosing unit key, else '<script-body>'.
     [OutputType([string])]
     [CmdletBinding()]
-    param([Parameter(Mandatory)] $Node)
-    $boundary = Get-PSCxUnitBoundary -Node $Node
-    if ($boundary) { return Get-PSCxUnitName -Boundary $boundary }
+    param([Parameter(Mandatory)] $Index, [Parameter(Mandatory)] $Node)
+    $boundary = Get-PSCxUnitBoundary -Index $Index -Node $Node
+    if ($boundary) { return Get-PSCxUnitName -Index $Index -Boundary $boundary }
     return '<script-body>'
 }
 
@@ -422,10 +339,10 @@ function Get-PSCxNesting {
     # Count of nesting-raising ancestors up to (not crossing) the enclosing unit.
     [OutputType([int])]
     [CmdletBinding()]
-    param([Parameter(Mandatory)] $Node)
+    param([Parameter(Mandatory)] $Index, [Parameter(Mandatory)] $Node)
     # An indexer, for the reason Get-PSCxUnitBoundary gives.
-    if ($null -eq $script:PSCxNestingCache[$Node]) { Initialize-PSCxNodePlace -Node $Node }
-    return $script:PSCxNestingCache[$Node]
+    if ($null -eq $Index.Nesting[$Node]) { Initialize-PSCxNodePlace -Index $Index -Node $Node }
+    return $Index.Nesting[$Node]
 }
 
 function Get-PSCxNodeByTypeName {
@@ -444,12 +361,11 @@ function Get-PSCxNodeByTypeName {
     [OutputType([object[]])]
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)] $Ast,
+        [Parameter(Mandatory)] $Index,
         [Parameter(Mandatory)] [string]$TypeName
     )
-    Confirm-PSCxAstIndex -Root (Get-PSCxAstRoot -Node $Ast)
     $bucket = $null
-    if ($script:PSCxTypeNameCache.TryGetValue($TypeName, [ref]$bucket)) { return , @($bucket) }
+    if ($Index.ByTypeName.TryGetValue($TypeName, [ref]$bucket)) { return , @($bucket) }
     # A type the file contains no instance of: an empty array, never $null -- which the comma is
     # what actually guarantees.
     return , [object[]]@()
@@ -464,43 +380,18 @@ function Get-PSCxNodeByKind {
     # `-is` and `GetType().Name -eq` already disagree on `: base()` chaining, and a bucket lookup
     # that ignored the difference would silently drop a construct.
     #
-    # Cached per tree by the set of types asked for, because the answer cannot change while the
-    # index stands and the metrics ask the same handful of questions once each.
+    # Comma-wrapped for the reason Get-PSCxNodeByTypeName gives. There is no shortcut for the
+    # single-bucket case: the caller could not tell its answer from this one by content or by
+    # order, and a branch nothing can observe is one no test can distinguish from its own absence.
     [OutputType([object[]])]
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)] $Ast,
+        [Parameter(Mandatory)] $Index,
         [Parameter(Mandatory)] [type[]]$Type
     )
-    Confirm-PSCxAstIndex -Root (Get-PSCxAstRoot -Node $Ast)
-    $key = ($Type.FullName -join '|')
-    $cached = $null
-    # Comma-wrapped for the reason Get-PSCxNodeByTypeName gives. The cache holds the array itself,
-    # so an empty answer is cached as an empty array rather than as $null.
-    if ($script:PSCxKindCache.TryGetValue($key, [ref]$cached)) { return , $cached }
-    $script:PSCxKindCache[$key] = Get-PSCxKindResult -Type $Type
-    return , $script:PSCxKindCache[$key]
-}
-
-function Get-PSCxKindResult {
-    # The union of the buckets assignable to these types, in document order.
-    #
-    # Its own function so Get-PSCxNodeByKind stays a cache read, and so the ordering contract can
-    # be tested without going through a cache that would answer the second call from memory.
-    #
-    # There is no shortcut for the single-bucket case, and that is a decision the mutation gate
-    # forced. It looked free -- hand back the stored list untouched -- but a PowerShell function
-    # UNROLLS a returned list into a fresh array anyway, so the caller cannot tell the two apart
-    # by reference, by content or by order. A branch nothing can observe is one no test can
-    # distinguish from its own absence, which is the shape this module refuses in other people's
-    # code. The union is computed once per type per file and cached, so the copy costs a single
-    # pass over one bucket.
-    [OutputType([object[]])]
-    [CmdletBinding()]
-    param([Parameter(Mandatory)] [type[]]$Type)
     $merged = [System.Collections.Generic.List[object]]::new()
-    foreach ($t in $script:PSCxTypeCache.Keys) {
-        if (Test-PSCxAssignable -Type $Type -Candidate $t) { $merged.AddRange([object[]]$script:PSCxTypeCache[$t]) }
+    foreach ($t in $Index.ByType.Keys) {
+        if (Test-PSCxAssignable -Type $Type -Candidate $t) { $merged.AddRange([object[]]$Index.ByType[$t]) }
     }
     # Back into document order. A dictionary enumerates its keys in no defined order, so a union
     # spanning two buckets would otherwise group every node of one type before every node of the
@@ -510,7 +401,7 @@ function Get-PSCxKindResult {
     # offset, and pre-order puts the container first, which an offset comparison has no way to know.
     # Intersect keeps the order of its first list, so it gives the walk's nodes that are in the union.
     return , [object[]][System.Linq.Enumerable]::ToArray(
-        [System.Linq.Enumerable]::Intersect([object[]]$script:PSCxNodeList, $merged))
+        [System.Linq.Enumerable]::Intersect([object[]]$Index.Node, $merged))
 }
 
 function Test-PSCxAssignable {
@@ -534,14 +425,14 @@ function Get-PSCxUnitSpan {
     # scored cannot disagree about which units exist.
     [OutputType([hashtable])]
     [CmdletBinding()]
-    param([Parameter(Mandatory)] $Ast)
+    param([Parameter(Mandatory)] $Index)
     $spans = @{}
     # From the index's type buckets, not a FindAll of its own: the index already walked the tree
     # and filed every node by type, and a second walk invoking a PowerShell predicate per node
     # was a fifth of a file's measurement (#155). The buckets are by EXACT type name, which is
     # what the predicate it replaced tested.
     foreach ($typeName in $script:PSCxUnitBoundaryTypes) {
-        foreach ($node in (Get-PSCxNodeByTypeName -Ast $Ast -TypeName $typeName)) {
+        foreach ($node in (Get-PSCxNodeByTypeName -Index $Index -TypeName $typeName)) {
             # An ENUM member is a PropertyMemberAst too, and an initialised one -- `Red = 1` --
             # would otherwise become a unit while a bare `Green` would not, making an enum's
             # complexity depend on whether anyone numbered its members. A label is not code;
@@ -550,7 +441,7 @@ function Get-PSCxUnitSpan {
                 (($node.Parent -is [System.Management.Automation.Language.TypeDefinitionAst] -and $node.Parent.IsEnum) -or
                 -not $node.InitialValue)) { continue }
             $unit = Resolve-PSCxUnitBoundary -Boundary $node
-            $spans[(Get-PSCxUnitName -Boundary $unit)] = [pscustomobject]@{
+            $spans[(Get-PSCxUnitName -Index $Index -Boundary $unit)] = [pscustomobject]@{
                 Start = $unit.Extent.StartOffset; End = $unit.Extent.EndOffset; StartLine = $unit.Extent.StartLineNumber
                 EndLine = $unit.Extent.EndLineNumber
             }
@@ -565,9 +456,9 @@ function Get-PSCxUnitTable {
     # reports (cyclomatic 1 / cognitive 0). A projection of Get-PSCxUnitSpan.
     [OutputType([hashtable])]
     [CmdletBinding()]
-    param([Parameter(Mandatory)] $Ast)
+    param([Parameter(Mandatory)] $Index)
     $units = @{ '<script-body>' = 1 }
-    $spans = Get-PSCxUnitSpan -Ast $Ast
+    $spans = Get-PSCxUnitSpan -Index $Index
     foreach ($k in $spans.Keys) { $units[$k] = $spans[$k].StartLine }
     return $units
 }
@@ -589,8 +480,8 @@ function Test-PSCxSelfCall {
     # the unit is the script, and Test-PSCxScriptSelfCall answers instead.
     [OutputType([bool])]
     [CmdletBinding()]
-    param([Parameter(Mandatory)] $Node)
-    $boundary = Get-PSCxUnitBoundary -Node $Node
+    param([Parameter(Mandatory)] $Index, [Parameter(Mandatory)] $Node)
+    $boundary = Get-PSCxUnitBoundary -Index $Index -Node $Node
     if ($null -eq $boundary) { return Test-PSCxScriptSelfCall -Node $Node }
     if ($boundary -isnot [System.Management.Automation.Language.FunctionDefinitionAst]) { return $false }
     $own = $boundary.Name -replace $script:PSCxScopeModifierPattern, ''
@@ -655,8 +546,8 @@ function Get-PSCxEnclosingMethod {
     # node -- the class name on it is what tells a static self-call apart.
     [OutputType([System.Management.Automation.Language.Ast])]
     [CmdletBinding()]
-    param([Parameter(Mandatory)] $Node)
-    $boundary = Get-PSCxUnitBoundary -Node $Node
+    param([Parameter(Mandatory)] $Index, [Parameter(Mandatory)] $Node)
+    $boundary = Get-PSCxUnitBoundary -Index $Index -Node $Node
     if ($boundary -is [System.Management.Automation.Language.FunctionMemberAst]) { return $boundary }
     return $null
 }
@@ -691,13 +582,12 @@ function Get-PSCxFlowNode {
     # than anything else they ask about.
     [OutputType([object[]])]
     [CmdletBinding()]
-    param([Parameter(Mandatory)] $Ast)
-    # Asked first: it also empties this cache when the tree is another one.
-    $calls = Get-PSCxNodeByKind -Ast $Ast -Type ([System.Management.Automation.Language.CommandAst], [System.Management.Automation.Language.InvokeMemberExpressionAst])
-    if ($null -eq $script:PSCxFlowNodeCache) {
-        $script:PSCxFlowNodeCache = @(foreach ($n in $calls) { if (Test-PSCxFlowCommand -Node $n) { $n } })
+    param([Parameter(Mandatory)] $Index)
+    if ($null -eq $Index.FlowNode) {
+        $calls = Get-PSCxNodeByKind -Index $Index -Type ([System.Management.Automation.Language.CommandAst], [System.Management.Automation.Language.InvokeMemberExpressionAst])
+        $Index.FlowNode = @(foreach ($n in $calls) { if (Test-PSCxFlowCommand -Node $n) { $n } })
     }
-    return , $script:PSCxFlowNodeCache
+    return , $Index.FlowNode
 }
 
 function Get-PSCxSelfCallCandidate {
@@ -709,13 +599,13 @@ function Get-PSCxSelfCallCandidate {
     # the name of ANY function in the file, wherever that function is.
     [OutputType([System.Management.Automation.Language.CommandAst])]
     [CmdletBinding()]
-    param([Parameter(Mandatory)] $Ast)
+    param([Parameter(Mandatory)] $Index)
     # The comparison -eq makes, which is not the one a hashtable literal makes.
     $own = [hashtable]::new([System.StringComparer]::InvariantCultureIgnoreCase)
-    foreach ($f in (Get-PSCxNodeByTypeName -Ast $Ast -TypeName 'FunctionDefinitionAst')) {
+    foreach ($f in (Get-PSCxNodeByTypeName -Index $Index -TypeName 'FunctionDefinitionAst')) {
         $own[($f.Name -replace $script:PSCxScopeModifierPattern, '')] = $true
     }
-    foreach ($n in (Get-PSCxNodeByTypeName -Ast $Ast -TypeName 'CommandAst')) {
+    foreach ($n in (Get-PSCxNodeByTypeName -Index $Index -TypeName 'CommandAst')) {
         $name = $n.GetCommandName()
         if ($null -eq $name -or $name -match '^[.$]' -or $own[($name -replace $script:PSCxModuleQualifierPattern, '' -replace $script:PSCxScopeModifierPattern, '')]) { $n }
     }

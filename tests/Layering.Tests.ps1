@@ -90,7 +90,6 @@ BeforeAll {
         # The editor rule (#163) is a second composition root beside the commands: it reaches what
         # the gate reaches -- the scan, the config, the policy and the baseline file -- to give one
         # file the gate's verdict, and nothing reaches it but rules/PSComplexity.Rules.psm1.
-        'AnalyzerRule.ps1 -> Ast.ps1'
         'AnalyzerRule.ps1 -> BaselineFile.ps1'
         'AnalyzerRule.ps1 -> Config.ps1'
         'AnalyzerRule.ps1 -> ConfigFile.ps1'
@@ -219,6 +218,29 @@ Describe 'module state in src/' {
             }
         }
         (@($foreign) -join '; ') | Should-Be ''
+    }
+
+    It 'is set when the module loads, and never written by a function' {
+        # What a function leaves in the module is there for the next file and the next run, and has
+        # to be emptied by somebody who remembers. State of one file goes in the object
+        # Get-PSCxFileIndex makes; a $script: value is a constant.
+        $written = {
+            param($Ast)
+            foreach ($a in $Ast.FindAll({ $args[0] -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true)) {
+                $inFunction = $false
+                for ($p = $a.Parent; $p; $p = $p.Parent) {
+                    if ($p -is [System.Management.Automation.Language.FunctionDefinitionAst]) { $inFunction = $true }
+                }
+                # The variable itself, an element of it, or a member of it.
+                if ($inFunction -and $a.Left.Extent.Text -match '^(\[[^\]]+\]\s*)?\$script:') { $a.Left.Extent.Text }
+            }
+        }
+        # It can find one, and tells a write from a constant and from a read.
+        $planted = [System.Management.Automation.Language.Parser]::ParseInput(
+            '$script:A = 1; function F { $script:B[$k] = $script:A; $x = $script:A }', [ref]$null, [ref]$null)
+        (@(& $written $planted) -join '; ') | Should-Be '$script:B[$k]'
+        $asts = Get-SrcAst
+        (@(foreach ($name in $asts.Keys) { & $written $asts[$name] | ForEach-Object { "$name writes $_" } }) -join '; ') | Should-Be ''
     }
 }
 
