@@ -530,7 +530,7 @@ README changes no answer.
 files directly in a directory are read, so a change in `src/sub` was never measured by a gate on
 `./src`, and passed. Add `-Recurse`. A changed file outside the paths you gate is still left out, and so
 is one your config excludes. To gate only the top folder on purpose, exclude the subdirectories in
-`.pscomplexity.json`, or gate on `./src/*.ps1`.
+`.pscomplexity.json`.
 
 **A filtered run says so.** The gate prints nothing when it passes, so a diff-scoped pass and a
 whole-tree pass would otherwise look identical:

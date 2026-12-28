@@ -14,8 +14,8 @@ only the files directly in `src`. With `-ChangedFile` or `-ChangedDiff`, a chang
 never measured, and the gate passed, also when it did measure another changed file. It now stops, names
 the file and says to add `-Recurse`. A changed file outside the given paths is still left out, and so is
 one the config excludes. If you gate only a top folder on purpose and pass the changes of the whole
-repository, exclude the subdirectories in `.pscomplexity.json`, or gate on `./src/*.ps1`. No score
-changes, and `Measure-PSComplexity` is unchanged.
+repository, exclude the subdirectories in `.pscomplexity.json`. No score changes, and
+`Measure-PSComplexity` is unchanged.
 
 ## [0.7.2] - 2026-12-28
 
