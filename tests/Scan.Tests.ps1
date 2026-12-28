@@ -1110,8 +1110,8 @@ Describe 'Get-PSCxScanFault' {
     # statement order in the gate. Reversed, the count rule could never fire -- and a rule that
     # cannot fire looks exactly like a rule that keeps passing.
 
-    function script:FakeScan { param($Units, $Unmatched)
-        return [pscustomobject]@{ Units = @($Units); Unmatched = @($Unmatched) }
+    function script:FakeScan { param($Units, $Unmatched, $UnreadChange = @())
+        return [pscustomobject]@{ Units = @($Units); Unmatched = @($Unmatched); UnreadChange = @($UnreadChange) }
     }
 
     It 'is silent for a run that measured something and found every path' {
@@ -1143,6 +1143,145 @@ Describe 'Get-PSCxScanFault' {
                 [pscustomobject]@{ Path = '/nope'; Reason = 'no such path'; Exists = $false })) `
             -Path @('/nope') -Filtered $true -Recurse |
             Should-BeLikeString '*could not read*'
+    }
+
+    It 'refuses a change that was not read, also when the run measured something' {
+        Get-PSCxScanFault -Scan (FakeScan @('u') @() @('src/sub/b.ps1')) -Path @('./src') -Filtered $true |
+            Should-BeLikeString '*were not read: src/sub/b.ps1. Add -Recurse*'
+        Get-PSCxScanFault -Scan (FakeScan @('u') @() @('src/link/b.ps1')) -Path @('./src') -Filtered $true -Recurse |
+            Should-BeLikeString '*were not read: src/link/b.ps1. Subdirectories were read*'
+    }
+
+    It 'names a path that is not there before a change that was not read' {
+        Get-PSCxScanFault -Scan (FakeScan @('u') @(
+                [pscustomobject]@{ Path = '/nope'; Reason = 'no such path'; Exists = $false }) @('src/sub/b.ps1')) `
+            -Path @('./src', '/nope') -Filtered $true |
+            Should-BeLikeString '*could not read 1 of the path(s)*'
+    }
+}
+
+Describe 'a changed file under a given path that was not read (#240)' {
+    BeforeAll {
+        $script:unread = [System.IO.Path]::GetFullPath((Join-Path ([System.IO.Path]::GetTempPath()) "cxunread-$([System.Guid]::NewGuid().ToString('N'))"))
+        foreach ($f in 'src/top.ps1', 'src/sub/b.ps1', 'src/sub/a.psm1', 'src/sub/data.psd1', 'src/sub/deep/c.ps1', 'src2/d.ps1', 'src/.hid/e.ps1') {
+            $file = Join-Path $script:unread $f
+            New-Item -ItemType Directory -Path (Split-Path -Parent $file) -Force | Out-Null
+            Set-Content -LiteralPath $file -Value 'function Get-It { 1 }' -Encoding utf8
+        }
+        function script:Unread {
+            param([string[]]$Path, [string[]]$Changed, $Exclude, [switch]$Recurse)
+            Push-Location $script:unread
+            try { return , (Get-PSCxScan -Path $Path -ChangedFile $Changed -Exclude $Exclude -Recurse:$Recurse).UnreadChange }
+            finally { Pop-Location }
+        }
+        function script:ExcludeSub {
+            param([string]$Pattern)
+            return [pscustomobject]@{ Base = $script:unread; Pattern = @($Pattern)
+                Regex = [regex[]]@(ConvertTo-PSCxGlobRegex -Pattern $Pattern -PathComparison $script:PathCmp) }
+        }
+    }
+
+    AfterAll { Remove-Item $script:unread -Recurse -Force -ErrorAction SilentlyContinue }
+
+    It 'lists every one of them, sorted, and not the file that was read' {
+        $unread = Unread './src' 'src/top.ps1', 'src/sub/deep/c.ps1', 'src/sub/b.ps1', 'src/sub/a.psm1'
+        $unread -join '|' | Should-Be 'src/sub/a.psm1|src/sub/b.ps1|src/sub/deep/c.ps1'
+    }
+
+    It 'lists nothing when -Recurse reads them' {
+        $unread = Unread './src' 'src/top.ps1', 'src/sub/b.ps1', 'src/sub/deep/c.ps1' -Recurse
+        $unread -is [array] | Should-BeTrue
+        $unread.Count | Should-Be 0
+    }
+
+    It 'lists nothing for a whole-tree run' {
+        $scan = Get-PSCxScan -Path @(Join-Path $script:unread 'src')
+        $scan.UnreadChange -is [array] | Should-BeTrue
+        $scan.UnreadChange.Count | Should-Be 0
+    }
+
+    It 'leaves out a changed file that is not PowerShell, or lies outside every path' {
+        # src2 begins with the name of the given directory and is not under it.
+        (Unread './src' 'src/sub/data.psd1', 'src2/d.ps1', 'src/sub/b.ps1') -join '|' | Should-Be 'src/sub/b.ps1'
+    }
+
+    It 'leaves out a file another given path read, and lists one under any of them' {
+        (Unread './src2', './src', './src/sub' 'src/sub/b.ps1', 'src/sub/deep/c.ps1') -join '|' | Should-Be 'src/sub/deep/c.ps1'
+    }
+
+    It 'leaves out what the config excludes, without recording it as excluded' {
+        (Unread './src' 'src/sub/b.ps1', 'src/sub/deep/c.ps1' -Exclude (ExcludeSub 'src/sub/deep')) -join '|' | Should-Be 'src/sub/b.ps1'
+        Push-Location $script:unread
+        try { $scan = Get-PSCxScan -Path './src' -ChangedFile 'src/sub/b.ps1' -Exclude (ExcludeSub 'src/sub') }
+        finally { Pop-Location }
+        $scan.UnreadChange.Count | Should-Be 0
+        $scan.Scope.Excluded.Count | Should-Be 0
+    }
+
+    It 'never lists a file that was read, written as <Spelling>' -ForEach @(
+        @{ Spelling = './src/{0}' }
+        @{ Spelling = 'src/sub/../{0}' }
+        @{ Spelling = 'src//{0}' }
+        @{ Spelling = '"src/{0}"' }
+        @{ Spelling = 'FULL/src/{0}' }
+    ) {
+        $written = $Spelling.Replace('FULL', $script:unread)
+        # The unread file beside it, so an answer of nothing at all does not pass.
+        (Unread './src/' ($written -f 'top.ps1'), ($written -f 'sub/b.ps1')) -join '|' | Should-Be 'src/sub/b.ps1'
+    }
+
+    It 'reads a wildcard as the directories it matches, and one that matches only files as none' {
+        (Unread './sr?' 'src/sub/b.ps1', 'src2/d.ps1') -join '|' | Should-Be 'src/sub/b.ps1'
+        (Unread './src/*.ps1' 'src/top.ps1', 'src/sub/b.ps1').Count | Should-Be 0
+        (Unread './src/top.ps1' 'src/top.ps1', 'src/sub/b.ps1').Count | Should-Be 0
+    }
+
+    It 'lists a file in a hidden directory' {
+        # Read on every platform with -Recurse, so left unread it is missed like any other.
+        (Unread './src' 'src/.hid/e.ps1') -join '|' | Should-Be 'src/.hid/e.ps1'
+    }
+
+    It 'applies to a diff as it does to a list' {
+        Push-Location $script:unread
+        try {
+            $diff = (Get-PSCxUnifiedDiff -Text @('--- a/src/sub/b.ps1', '+++ b/src/sub/b.ps1', '@@ -1 +1 @@')).Files
+            $scan = Get-PSCxScan -Path './src' -ChangedDiff $diff
+        }
+        finally { Pop-Location }
+        $scan.UnreadChange -join '|' | Should-Be 'src/sub/b.ps1'
+    }
+
+    It 'gives no directory for a file or a path that is not there, and no error, beside one that is' {
+        # Stop, so an error about the missing path fails the test: the scan reports that path itself.
+        $paths = (Join-Path $script:unread 'nope'), (Join-Path $script:unread 'src/top.ps1'), (Join-Path $script:unread 'src2')
+        @(Get-PSCxPathDirectory -Path $paths -ErrorAction Stop) -join '|' | Should-Be (Join-Path $script:unread 'src2')
+    }
+
+    It 'takes a directory with brackets in its name literally' {
+        # As a wildcard, my[1]proj names my1proj.
+        $dir = Join-Path $script:unread 'my[1]proj'
+        New-Item -ItemType Directory -Path $dir, (Join-Path $script:unread 'my1proj') -Force | Out-Null
+        @(Get-PSCxPathDirectory -Path $dir) -join '|' | Should-Be $dir
+    }
+}
+
+Describe 'Get-PSCxUnreadChangeFault' {
+    It 'is silent when every changed file was read' {
+        Get-PSCxUnreadChangeFault -File @() | Should-BeNull
+    }
+
+    It 'names every file and the way out' {
+        Get-PSCxUnreadChangeFault -File 'src/sub/a.ps1', 'src/sub/b.ps1' |
+            Should-Be ('Refusing to vouch for 2 changed PowerShell file(s) under the path(s) given that were not read: ' +
+                'src/sub/a.ps1, src/sub/b.ps1. Add -Recurse, which reads subdirectories too. ' +
+                'To leave them out on purpose, exclude them in .pscomplexity.json.')
+    }
+
+    It 'does not advise -Recurse to a run that used it' {
+        Get-PSCxUnreadChangeFault -File 'src/link/a.ps1' -Recurse |
+            Should-Be ('Refusing to vouch for 1 changed PowerShell file(s) under the path(s) given that were not read: ' +
+                'src/link/a.ps1. Subdirectories were read, but not through a link to a directory: give that directory ' +
+                'as a path of its own. To leave them out on purpose, exclude them in .pscomplexity.json.')
     }
 }
 
