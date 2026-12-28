@@ -1,6 +1,6 @@
 @{
     RootModule           = 'PSComplexity.psm1'
-    ModuleVersion        = '0.7.3'
+    ModuleVersion        = '0.8.0'
     GUID                 = '961aa886-4f8e-40c0-9d25-68fd4c52e69f'
     Author               = 'Fortigi'
     CompanyName          = 'Fortigi'
@@ -19,13 +19,11 @@
             Tags         = @('complexity', 'cyclomatic', 'cognitive', 'code-quality', 'ast', 'metrics', 'maintainability', 'lint', 'ci')
             LicenseUri   = 'https://github.com/Fortigi/PSComplexity/blob/main/LICENSE'
             ProjectUri   = 'https://github.com/Fortigi/PSComplexity'
-            ReleaseNotes = 'PSComplexity 0.7.3
+            ReleaseNotes = 'PSComplexity 0.8.0
 
-- The gate refuses a changed file it did not read.
-- Code in a constructor''s base(...) call now scores in that constructor.
-- The metric version is now 3, so a committed baseline has to be written again.
+- Measuring is faster, and every score stays the same.
 
-Full release notes: https://github.com/Fortigi/PSComplexity/releases/tag/v0.7.3'
+Full release notes: https://github.com/Fortigi/PSComplexity/releases/tag/v0.8.0'
         }
     }
 }

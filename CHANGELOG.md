@@ -5,6 +5,14 @@ All notable changes to PSComplexity are documented here. Format follows
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-28
+
+### For consumers
+
+**Measuring is faster, and every score stays the same.** A run over four PowerShell projects took
+about half to two thirds of the time it took before. The metric version is still 3, so a baseline
+written with 0.7.3 keeps working.
+
 ## [0.7.3] - 2026-12-28
 
 ### For consumers

@@ -87,8 +87,7 @@ function Get-PSCxCogFlowCommandRow {
     [OutputType([pscustomobject])]
     [CmdletBinding()]
     param([Parameter(Mandatory)] $Ast)
-    foreach ($n in (Get-PSCxNodeByKind -Ast $Ast -Type ([System.Management.Automation.Language.CommandAst], [System.Management.Automation.Language.InvokeMemberExpressionAst]))) {
-        if (-not (Test-PSCxFlowCommand -Node $n)) { continue }
+    foreach ($n in (Get-PSCxFlowNode -Ast $Ast)) {
         [pscustomobject]@{ Key = Get-PSCxUnitKey -Node $n; Construct = 'flow-command'; Line = $n.Extent.StartLineNumber; Column = $n.Extent.StartColumnNumber; Amount = 1 + (Get-PSCxNesting -Node $n) }
     }
 }
@@ -155,7 +154,7 @@ function Get-PSCxCogRecursionRow {
     [OutputType([pscustomobject])]
     [CmdletBinding()]
     param([Parameter(Mandatory)] $Ast)
-    foreach ($n in (Get-PSCxNodeByTypeName -Ast $Ast -TypeName 'CommandAst')) {
+    foreach ($n in (Get-PSCxSelfCallCandidate -Ast $Ast)) {
         if (Test-PSCxSelfCall -Node $n) { [pscustomobject]@{ Key = Get-PSCxUnitKey -Node $n; Construct = 'recursion'; Line = $n.Extent.StartLineNumber; Column = $n.Extent.StartColumnNumber; Amount = 1 } }
     }
 }

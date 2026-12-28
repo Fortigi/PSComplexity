@@ -104,3 +104,56 @@ Describe 'the construct vocabulary is closed against the parser' {
         ($blank | Sort-Object) -join ', ' | Should-Be ''
     }
 }
+
+Describe 'what the tree walk leaves out' {
+    # The metrics find nodes through FindAll, and a node it never returns is a construct nobody can
+    # score. There is one, a constructor's base() call, which is excluded above for a reason. A
+    # PowerShell version that leaves out another one turns this red instead of lowering scores.
+    BeforeAll {
+        $code = @'
+using namespace System.Text
+[CmdletBinding()] param([Parameter(Mandatory = $true)] [int]$p = 1)
+begin { trap { continue } }
+process { }
+end {
+    class A { [int] $P = 1; A([int]$x) { } [int] M() { return 1 } }
+    class B : A { B([int]$x) : base($(if ($x) { 1 })) { } }
+    enum E { One = 1 }
+    function F { throw 'x' }
+    data D { 'text' }
+    :outer foreach ($i in 1..2) { if ($i) { continue outer } elseif ($p) { break outer } else { 2 } }
+    for ($i = 0; $i -lt 1; $i++) { }
+    while ($false) { }
+    do { } while ($false)
+    do { } until ($true)
+    switch ($p) { 1 { } default { } }
+    try { Get-Item . > out.txt 2>&1 } catch { } finally { }
+    $a = @(1, 2); $h = @{ k = -not $a[0] }; $t = $h ? "v $a" : ($a ?? 1)
+    [ValidateNotNull()] $v = [string]$h.k.ToString()
+    Get-Item -Path . && Get-Item . | ForEach-Object { $using:v }
+    exit [int]::MaxValue
+}
+'@
+        $errs = $null
+        $script:walkTree = [System.Management.Automation.Language.Parser]::ParseInput($code, [ref]$null, [ref]$errs)
+        $script:walkFault = @($errs | ForEach-Object { $_.Message }) -join '; '
+        $script:walked = @($script:walkTree.FindAll({ $true }, $true))
+    }
+
+    It 'uses a sample holding every type the case below can speak for' {
+        # The named ones are the call itself, DSC and workflow syntax a host may not parse, and types
+        # no parsed tree holds. A type this list does not know has to go in the sample.
+        $script:walkFault | Should-Be ''
+        $held = @($script:walked | ForEach-Object { $_.GetType().Name } | Sort-Object -Unique)
+        (@($script:AllAstTypes | Where-Object { $_ -notin $held } | Sort-Object) -join ', ') |
+            Should-Be ('AssignmentTarget, BaseCtorInvokeMemberExpressionAst, BlockStatementAst, CompilerGeneratedMemberFunctionAst, ' +
+                'ConfigurationDefinitionAst, DynamicKeywordStatementAst, ErrorExpressionAst, ErrorStatementAst, SequencePointAst')
+    }
+
+    It 'is the base() call and nothing else' {
+        $known = [System.Collections.Generic.HashSet[object]]::new([object[]]$script:walked)
+        $leftOut = @($script:walked | ForEach-Object { $_.Parent } | Where-Object { $null -ne $_ -and -not $known.Contains($_) })
+        (@($leftOut | ForEach-Object { $_.GetType().Name } | Sort-Object -Unique) -join ', ') |
+            Should-Be 'BaseCtorInvokeMemberExpressionAst'
+    }
+}
