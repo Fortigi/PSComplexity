@@ -5,7 +5,7 @@ All notable changes to PSComplexity are documented here. Format follows
 
 ## [Unreleased]
 
-## [0.7.3] - 2026-12-28
+## [0.7.2] - 2026-12-28
 
 ### For consumers
 
@@ -15,10 +15,6 @@ a PowerShell file, so it was left out without a message, and a run whose only ch
 with 0 units measured. Such names are now read as git means them, in `-ChangedFile` and in
 `-ChangedDiff`, which refused them as files that do not exist. A gate on changed files can fail on a
 file it passed over before. No score changes.
-
-## [0.7.2] - 2026-10-23
-
-### For consumers
 
 **A report names the version of the code that wrote it, even with two versions loaded.** The
 `producedBy` version in a JSON or SARIF report came from `Get-Module`'s first answer, so with two
