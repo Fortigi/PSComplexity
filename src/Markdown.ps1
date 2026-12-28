@@ -249,6 +249,14 @@ function Read-PSCxCompareBase {
     $document = Read-PSCxDocument -Path $path
     $fault = Get-PSCxCompareFault -Document $document -MetricVersion $MetricVersion
     if ($fault) { throw "Cannot compare with $path : $fault." }
+    # The report names files from the directory its run was in, so look here and then up. Unlike a
+    # baseline it can come from anywhere, so where it is kept says nothing.
+    $root = Get-PSCxWorkingRoot
+    $base = Resolve-PSCxEntryFile -Entry @($document.units) -Start $root -Root $root -PathComparison (Get-PSCxRunPathComparison -Root $root)
+    if (-not $base -and @($document.units).Count -gt 0) {
+        Write-Warning ("None of the files in $path is there, seen from '$root' or a directory above it in the repository, " +
+            'so every unit counts as new. Compare from the directory that report was written in.')
+    }
     return $document
 }
 

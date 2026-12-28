@@ -1935,6 +1935,64 @@ Describe 'a changed file the gate did not read is refused, not passed over (#240
     }
 }
 
+Describe 'every path is read the same way, wherever the gate runs (#231, #236, #237, #244)' {
+    # End to end: the rules are in tests/Path.Tests.ps1 and tests/Scan.Tests.ps1. One function that
+    # breaches, so a run that quietly read nothing passes and fails these tests.
+    BeforeAll {
+        $script:d244 = Join-Path $TestDrive "paths-$([System.Guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Path (Join-Path $script:d244 'pkg/src'), (Join-Path $script:d244 '.git'), (Join-Path $script:d244 'out') -Force | Out-Null
+        $code = 'function Get-Bad($a) { if ($a) { if ($a -gt 1) { 1 } } }'
+        Set-Content -LiteralPath (Join-Path $script:d244 'pkg/src/test.ps1') -Value $code
+        Set-Content -LiteralPath (Join-Path $script:d244 ' lead.ps1') -Value $code
+        New-Item -ItemType ($IsWindows ? 'Junction' : 'SymbolicLink') -Path (Join-Path $script:d244 'lnk') -Target ([System.IO.Path]::GetFullPath((Join-Path $script:d244 'pkg'))) | Out-Null
+        $script:gate244 = @{ MaxCyclomatic = 2; MaxCognitive = 1; NoConfig = $true; Recurse = $true; WarningAction = 'SilentlyContinue' }
+        $script:bad244 = @{ Unit = 'Get-Bad'; Reason = 'a fixture' }
+        function script:In244 { param([string]$From, [scriptblock]$Do)
+            Push-Location (Join-Path $script:d244 $From)
+            try { & $Do } finally { Pop-Location }
+        }
+    }
+
+    It 'judges the file named <Changed> under <Path>' -ForEach @(
+        @{ Path = './pkg'; Changed = 'pkg/src/test.ps1' }
+        @{ Path = './pkg'; Changed = '.\pkg\src\test.ps1' }
+        @{ Path = './pkg'; Changed = '"pkg\src\test.ps1"' }
+        @{ Path = './pkg'; Changed = 'pkg/src/test.ps1\' }
+        @{ Path = './pkg'; Changed = 'lnk/src/test.ps1' }
+        @{ Path = './lnk'; Changed = 'pkg/src/test.ps1' }
+        @{ Path = '.'; Changed = ' lead.ps1' }
+    ) {
+        In244 '.' { Test-PSComplexity @script:gate244 -Path $Path -ChangedFile $Changed } | Should-BeFalse
+    }
+
+    It 'refuses when the path or the change is given over a network share' -Skip:(-not $IsWindows) {
+        # The drive's own share, which an administrator can read, as CI is. Elsewhere there is no share to ask.
+        $full = [System.IO.Path]::GetFullPath((Join-Path $script:d244 'pkg'))
+        $share = '\\localhost\' + $full.Substring(0, 1) + '$' + $full.Substring(2)
+        if (-not (Test-Path -LiteralPath $share)) { Set-ItResult -Skipped -Because 'this account cannot read the drive share' }
+        $refusal = '*on another drive or network share than the path(s) given: *test.ps1.*'
+        { In244 '.' { Test-PSComplexity @script:gate244 -Path $share -ChangedFile 'pkg/src/test.ps1' } } | Should-Throw -ExceptionMessage $refusal
+        { In244 '.' { Test-PSComplexity @script:gate244 -Path ./pkg -ChangedFile (Join-Path $share 'src/test.ps1') } } | Should-Throw -ExceptionMessage $refusal
+        In244 '.' { Test-PSComplexity @script:gate244 -Path $share -ChangedFile (Join-Path $share 'src/test.ps1') } | Should-BeFalse
+    }
+
+    It 'takes an acceptance written <File>' -ForEach @(@{ File = './pkg/src/test.ps1' }, @{ File = 'pkg\src\test.ps1' }, @{ File = 'pkg/src/test.ps1' }) {
+        $accept = $script:bad244 + @{ File = $File }
+        In244 '.' { Test-PSComplexity @script:gate244 -Path ./pkg -Accept $accept } | Should-BeTrue
+        # The caller's own object is left as it was.
+        $accept.File | Should-Be $File
+    }
+
+    It 'takes a baseline from the root, from a subdirectory and from outside a package' {
+        In244 '.' { Test-PSComplexity @script:gate244 -Path ./pkg -BaselineFile ./root.json -UpdateBaseline } | Should-BeTrue
+        In244 'pkg/src' { Test-PSComplexity @script:gate244 -Path . -BaselineFile ../../root.json } | Should-BeTrue
+        In244 'out' { Test-PSComplexity @script:gate244 -Path ../pkg -BaselineFile ../root.json } | Should-BeTrue
+        In244 'pkg' { Test-PSComplexity @script:gate244 -Path ./src -BaselineFile ./pkg.json -UpdateBaseline } | Should-BeTrue
+        In244 '.' { Test-PSComplexity @script:gate244 -Path ./pkg -BaselineFile ./pkg/pkg.json } | Should-BeTrue
+        In244 '.' { Test-PSComplexity @script:gate244 -Path ./pkg } | Should-BeFalse
+    }
+}
+
 Describe 'a path the gate cannot read is refused, not skipped' {
     # The failure this whole module exists to name, aimed inward. Get-PSCxEmptyScanFault counts
     # UNITS, so it can only see a run that measured nothing at all -- and a single valid path

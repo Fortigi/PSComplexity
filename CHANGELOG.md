@@ -13,6 +13,26 @@ All notable changes to PSComplexity are documented here. Format follows
 about half to two thirds of the time it took before. The metric version is still 3, so a baseline
 written with 0.7.3 keeps working.
 
+**A baseline now works from any directory in the repository.** One written from the root was refused when
+the gate ran in `src` or in another folder, with a message that a unit was gone while it was there. The
+gate now looks for the baseline's files from the working directory first, and otherwise from the
+baseline's own directory upward, to the repository root. No baseline has to be written again, and
+`-UpdateBaseline` from another directory keeps the names in the file. If none of its files can be found,
+the message says that. The editor rule and `-CompareTo` look the same way, `-CompareTo` from the working
+directory upward.
+
+**A file name can be written in any usual way, everywhere.** `./src/a.ps1` and `src\a.ps1` now work in
+`-Accept` and in a baseline, as they did in `-ChangedFile`. In `-ChangedFile`, a Windows path in quotes
+such as `"src\test.ps1"` is no longer read as holding a tab, and a file whose name starts with a space is
+found.
+
+**The gate no longer passes over a change that is named by another path than the gate uses.** With
+`-ChangedFile` or `-ChangedDiff`, a file reached through a link or a junction was left out when the change
+list gave its real name, and the gate passed. It is now measured. A change behind a link *inside* the
+path is refused, because `-Recurse` does not follow that link: give the directory as a path of its own.
+A changed file on another drive or network share than the path is refused when the two could be one
+folder. A gate can therefore stop on a change it passed over before.
+
 ## [0.7.3] - 2026-12-28
 
 ### For consumers

@@ -19,26 +19,11 @@ function Get-PSCxSearchStart {
         [Parameter(Mandatory)] [string]$Path,
         [Parameter(Mandatory)] [string]$Root
     )
-    $current = [System.IO.Path]::IsPathRooted($Path) ? $Path : (Join-Path $Root $Path)
-    $current = [System.IO.Path]::GetFullPath($current)
+    $current = Get-PSCxFullPath -Path $Path -Root $Root
     while ($current -and -not (Test-Path -LiteralPath $current -PathType Container)) {
         $current = Split-Path -Parent $current
     }
     return $current
-}
-
-function Get-PSCxRepositoryRoot {
-    # The nearest directory at or above Directory that holds .git -- a directory in a clone, a FILE
-    # in a worktree or a submodule -- or $null outside any repository.
-    [OutputType([string])]
-    [CmdletBinding()]
-    param([Parameter(Mandatory)] [AllowEmptyString()] [string]$Directory)
-    $current = $Directory
-    while ($current) {
-        if (Test-Path -LiteralPath (Join-Path $current '.git')) { return $current }
-        $current = Split-Path -Parent $current
-    }
-    return $null
 }
 
 function Find-PSCxConfigFile {
@@ -100,7 +85,7 @@ function Read-PSCxConfig {
         [Parameter(Mandatory)] [string]$Root,
         [Parameter(Mandatory)] [System.StringComparison]$PathComparison
     )
-    $full = [System.IO.Path]::GetFullPath(([System.IO.Path]::IsPathRooted($Path) ? $Path : (Join-Path $Root $Path)))
+    $full = Get-PSCxFullPath -Path $Path -Root $Root
     $document = Read-PSCxDocument -Path $full
     $faults = @(Get-PSCxConfigFault -Document $document -PathComparison $PathComparison)
     if ($faults.Count -gt 0) { throw "Cannot use the config $full : $($faults -join '; ')." }
@@ -142,6 +127,14 @@ function Resolve-PSCxGatePolicy {
         Write-Information "Using config $($config.Display)" -InformationAction $action
     }
     $policy = Get-PSCxGatePolicy -Config $config -Bound $Bound
+    # -Accept names a file as somebody typed it. New objects, because these are the caller's own.
+    $policy.Accept = @($policy.Accept | ForEach-Object {
+            [pscustomobject]@{
+                File   = Get-PSCxRecordName -Path ([string]$_.File) -Base $root -Root $root -PathComparison $pathComparison
+                Unit   = $_.Unit
+                Reason = $_.Reason
+            }
+        })
     # Before the scan, because neither answer depends on it and the scan is the expensive part.
     $update = [bool]$Bound['UpdateBaseline']
     if ($update -and -not $policy.BaselineFile) {

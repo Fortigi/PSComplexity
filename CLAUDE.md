@@ -187,6 +187,12 @@ src/InlineAccept.ps1           acceptances written in the code (#165): which uni
                                a declaration excuses, and why one excuses none. Pure: text, tokens
                                and the unit table. Do not START a comment in src/ with the marker
                                it reads -- the self-gate would read it as a declaration.
+src/Path.ps1                   what a file is called, whoever wrote its name: the one form a path is
+                               turned into as it comes in, and whether two names are one file. A
+                               record is named by the path the caller took, a change is MATCHED by
+                               the real path behind links; keep the two apart, or gating through a
+                               link would rename every entry in that project's baseline. Reaches
+                               nothing; read a path anywhere else and #231 is back.
 src/Diff.ps1                   changed lines from a unified diff (#168): the `+++` and `@@` headers,
                                and which unit owns each changed line. Pure: text and a span table.
 src/Policy.ps1                 which units are excused from the ceilings, and on what terms:
