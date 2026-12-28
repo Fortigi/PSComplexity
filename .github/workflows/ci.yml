@@ -52,6 +52,7 @@ jobs:
       # everything. The steps it skips are skipped by `if:`, never by a workflow-level `paths:`
       # filter: a required check that never starts is a PR that waits forever. The decision is a
       # tested function in tools/ReleaseDecisions.ps1, and the step prints why it chose what it did.
+      # The conditions below say `!= 'false'`: without an answer from this step, everything runs.
       - &plan
         name: Gate plan (which expensive gates this change can affect)
         id: plan
@@ -211,21 +212,21 @@ jobs:
       # not an OS question -- and the OS matrix already answers the path half on the runner's own
       # PowerShell.
       - name: Cache downloaded PowerShell runtimes
-        if: matrix.os == 'windows-latest' && steps.plan.outputs.compatibility == 'true'
+        if: matrix.os == 'windows-latest' && steps.plan.outputs.compatibility != 'false'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.pscx-pwsh
           key: pwsh-runtimes-${{ runner.os }}-${{ hashFiles('.github/pins.env') }}
 
       - name: PowerShell compatibility (every supported PowerShell, one leg per minor)
-        if: matrix.os == 'windows-latest' && steps.plan.outputs.compatibility == 'true'
+        if: matrix.os == 'windows-latest' && steps.plan.outputs.compatibility != 'false'
         shell: pwsh
         # No argument: the script reads PS_COMPAT_VERSIONS from the environment or pins.env, and
         # refuses an empty list rather than reporting a pass over zero versions.
         run: ./tools/Test-PSCxPowerShellCompatibility.ps1 -RuntimeRoot "$HOME/.pscx-pwsh"
 
       - name: Pester compatibility (every supported Pester, one leg per minor)
-        if: steps.plan.outputs.compatibility == 'true'
+        if: steps.plan.outputs.compatibility != 'false'
         shell: pwsh
         # No argument: the script reads PESTER_COMPAT_VERSIONS from the environment or straight
         # from pins.env, so running it by hand is the same run. It refuses an empty list rather
@@ -259,7 +260,7 @@ jobs:
       - *modules
 
       - name: Self-assess (PSMutant mutation testing, one part)
-        if: steps.plan.outputs.selfmutation == 'true'
+        if: steps.plan.outputs.selfmutation != 'false'
         shell: pwsh
         env:
           PART: ${{ matrix.part }}
@@ -272,7 +273,8 @@ jobs:
   #
   # `needs` lists every other job, and if: always() is there because a failed job would otherwise SKIP
   # this one, which GitHub accepts as a passed required check. The script holds both, and refuses
-  # continue-on-error, a matrix leg that is left out, and a step condition it does not know.
+  # continue-on-error, a matrix leg that is left out, a step that is gone, and a step condition it
+  # does not know.
   test:
     needs: [gates, mutation]
     if: always()
