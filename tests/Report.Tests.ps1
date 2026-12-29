@@ -760,7 +760,7 @@ Describe 'what a report says about a config (#164)' {
 
     It 'writes a gate report with a config that the published schema accepts' {
         $p = Join-Path $script:work "cfg-$([System.Guid]::NewGuid().ToString('N')).json"
-        Write-PSCxGateArtifact -Scan $script:cfgScan -Passed $true -Violation @() -Accept @() -MaxCyclomatic 15 -MaxCognitive 15 `
+        Write-PSCxGateArtifact -Scan $script:cfgScan -Passed $true -Breach @() -Accept @() -MaxCyclomatic 15 -MaxCognitive 15 `
             -Override $script:cfgGate.Overrides -Config '.pscomplexity.json' -ReportPath $p
         $text = [System.IO.File]::ReadAllText($p)
         ($text | ConvertFrom-Json).config | Should-Be '.pscomplexity.json'
@@ -770,7 +770,7 @@ Describe 'what a report says about a config (#164)' {
 
     It 'writes null, not an empty name, for a run with no config' {
         $p = Join-Path $script:work "nocfg-$([System.Guid]::NewGuid().ToString('N')).json"
-        Write-PSCxGateArtifact -Scan $script:cfgScan -Passed $true -Violation @() -Accept @() -MaxCyclomatic 15 -MaxCognitive 15 -Config '' -ReportPath $p
+        Write-PSCxGateArtifact -Scan $script:cfgScan -Passed $true -Breach @() -Accept @() -MaxCyclomatic 15 -MaxCognitive 15 -Config '' -ReportPath $p
         $d = Get-Content -LiteralPath $p -Raw | ConvertFrom-Json
         $d.PSObject.Properties.Name -contains 'config' | Should-BeTrue
         $d.config | Should-BeNull
@@ -779,23 +779,27 @@ Describe 'what a report says about a config (#164)' {
 
     It 'names the ceiling each unit faced in SARIF, an override where one reached it' {
         $u = $script:cfgScan.Units[0]
-        $map = @{ 'tests/a.ps1' = [pscustomobject]@{ Cyclomatic = 18; Cognitive = 0 } }
-        $doc = Get-PSCxSarifDocument -Violation @($u) -ModuleVersion '1' -MaxCyclomatic 15 -MaxCognitive 15 -FileCeiling $map
+        $doc = Get-PSCxSarifDocument -Breach @([pscustomobject]@{ Unit = $u; MaxCyclomatic = 18; MaxCognitive = 0 }) -ModuleVersion '1'
         $results = @($doc.runs[0].results)
         $results.Count | Should-Be 2
         $results[0].message.text | Should-BeLikeString '*cyclomatic complexity 20, over the ceiling of 18.'
         $results[1].message.text | Should-BeLikeString '*cognitive complexity 1, over the ceiling of 0.'
-        $plain = @((Get-PSCxSarifDocument -Violation @($u) -ModuleVersion '1' -MaxCyclomatic 15 -MaxCognitive 15).runs[0].results)
+        $plain = @((Get-PSCxSarifDocument -Breach @([pscustomobject]@{ Unit = $u; MaxCyclomatic = 15; MaxCognitive = 15 }) -ModuleVersion '1').runs[0].results)
         $plain.Count | Should-Be 1
         $plain[0].message.text | Should-BeLikeString '*over the ceiling of 15.'
     }
 
-    It 'passes the file ceilings from the gate to SARIF' {
-        $p = Join-Path $script:work "cfg-$([System.Guid]::NewGuid().ToString('N')).sarif"
-        $map = @{ 'tests/a.ps1' = [pscustomobject]@{ Cyclomatic = 18; Cognitive = 35 } }
-        Write-PSCxGateArtifact -Scan $script:cfgScan -Passed $false -Violation @($script:cfgScan.Units[0]) -Accept @() `
-            -MaxCyclomatic 15 -MaxCognitive 15 -FileCeiling $map -SarifPath $p
-        (Get-Content -LiteralPath $p -Raw | ConvertFrom-Json).runs[0].results[0].message.text | Should-BeLikeString '*ceiling of 18.'
+    It 'passes a breach from the gate to SARIF with its ceilings, and to the report as the unit it is' {
+        $p = Join-Path $script:work "cfg-$([System.Guid]::NewGuid().ToString('N'))"
+        $breach = [pscustomobject]@{ Unit = $script:cfgScan.Units[0]; MaxCyclomatic = 18; MaxCognitive = 35 }
+        Write-PSCxGateArtifact -Scan $script:cfgScan -Passed $false -Breach @($breach) -Accept @() `
+            -MaxCyclomatic 15 -MaxCognitive 15 -ReportPath "$p.json" -SarifPath "$p.sarif"
+        (Get-Content -LiteralPath "$p.sarif" -Raw | ConvertFrom-Json).runs[0].results[0].message.text | Should-BeLikeString '*ceiling of 18.'
+        $text = [System.IO.File]::ReadAllText("$p.json")
+        $violations = @(($text | ConvertFrom-Json).violations)
+        $violations.Count | Should-Be 1
+        $violations[0].Unit | Should-Be 'Get-A'
+        Should-BeTrue -Actual (Test-AgainstSchema -Json $text)
     }
 }
 

@@ -123,7 +123,7 @@ function Get-PSCxMarkdownHeadline {
     $files = @($units | ForEach-Object { $_.File } | Select-Object -Unique).Count
     $measured = "$($units.Count) unit(s) in $files file(s)"
     if ($null -eq $Gate) { return "**Measured $measured**, metric version $($Scan.MetricVersion)." }
-    $verdict = $Gate.Passed ? '**Gate passed**' : "**Gate failed** -- $(@($Gate.Violations).Count) unit(s) over a ceiling"
+    $verdict = $Gate.Passed ? '**Gate passed**' : "**Gate failed** -- $(@($Gate.Breaches).Count) unit(s) over a ceiling"
     return "$verdict. Measured $measured against cyclomatic $($Gate.MaxCyclomatic) and cognitive $($Gate.MaxCognitive)" +
         "$((@($Gate.Overrides).Count -gt 0) ? ", with $(@($Gate.Overrides).Count) per-path override(s)" : '')."
 }
@@ -155,17 +155,17 @@ function Get-PSCxMarkdownScopeLine {
 
 function Get-PSCxMarkdownBreach {
     # The gate's breaches, every one, with the ceilings each unit faced -- an override's where one
-    # reached it, read from the gate's file ceilings rather than resolved again here.
+    # reached it, as Get-PSCxBreach found them.
     # Both, for the comma-wrap that keeps the array whole: `, $x` is statically an Object[].
     [OutputType([string[]], [object[]])]
     [CmdletBinding()]
     param([Parameter(Mandatory)] $Gate)
     # @( ) around the loop: assigned bare, a single breach's row would arrive as its four cells.
-    $rows = @(foreach ($v in @($Gate.Violations)) {
-        $ceiling = $Gate.FileCeiling[[string]$v.File]
+    $rows = @(foreach ($b in @($Gate.Breaches)) {
+        $v = $b.Unit
         , @($v.Unit, "$($v.File):$($v.Line)",
-            "$($v.Cyclomatic) / $($ceiling.Cyclomatic ?? $Gate.MaxCyclomatic)",
-            "$($v.Cognitive) / $($ceiling.Cognitive ?? $Gate.MaxCognitive)")
+            "$($v.Cyclomatic) / $($b.MaxCyclomatic)",
+            "$($v.Cognitive) / $($b.MaxCognitive)")
         })
     return , [string[]](@('', '### Over a ceiling', '') +
         (Get-PSCxMarkdownTable -Header 'Unit', 'Where', 'Cyclomatic / max', 'Cognitive / max' -Row $rows))
@@ -217,7 +217,7 @@ function Get-PSCxMarkdownDocument {
     $lines.AddRange([string[]]@('## PSComplexity', '', (Get-PSCxMarkdownHeadline -Scan $Scan -Gate $Gate)))
     $scope = Get-PSCxMarkdownScopeLine -Scan $Scan -Gate $Gate
     if ($scope.Count -gt 0) { $lines.AddRange([string[]]@('', ($scope -join ' '))) }
-    if (@($Gate.Violations | Where-Object { $null -ne $_ }).Count -gt 0) { $lines.AddRange((Get-PSCxMarkdownBreach -Gate $Gate)) }
+    if (@($Gate.Breaches | Where-Object { $null -ne $_ }).Count -gt 0) { $lines.AddRange((Get-PSCxMarkdownBreach -Gate $Gate)) }
     $hot = @(Get-PSCxHotspot -Unit $units -Top $Top)
     $lines.AddRange([string[]]@('', "### Most complex units (top $Top)", ''))
     $lines.AddRange((Get-PSCxMarkdownTable -Header 'Unit', 'Where', 'Cognitive', 'Cyclomatic' -Row @(

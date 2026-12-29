@@ -25,6 +25,7 @@
 - A baseline now works from any directory in the repository.
 - A file name can be written in any usual way, everywhere.
 - The gate no longer passes over a change that is named by another path than the gate uses.
+- A report on changed lines lists only the acceptances it used.
 
 Full release notes: https://github.com/Fortigi/PSComplexity/releases/tag/v0.8.0'
         }

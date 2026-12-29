@@ -43,12 +43,12 @@ function Get-PSCxRuleFinding {
     $violations = @(Get-PSCxUnacceptedUnit -Unit $units -Accept (@($policy.Accept) + @($scan.InlineAccept)) `
             -MaxCyclomatic $policy.MaxCyclomatic -MaxCognitive $policy.MaxCognitive -BaselineMap $map `
             -PathComparison $pathComparison -FileCeiling $fileCeiling)
-    foreach ($v in $violations) {
-        $ceiling = Get-PSCxUnitCeiling -File $v.File -MaxCyclomatic $policy.MaxCyclomatic -MaxCognitive $policy.MaxCognitive -FileCeiling $fileCeiling
+    foreach ($b in (Get-PSCxBreach -Unit $violations -MaxCyclomatic $policy.MaxCyclomatic -MaxCognitive $policy.MaxCognitive -FileCeiling $fileCeiling)) {
+        $v = $b.Unit
         [pscustomobject]@{
             Unit    = $v.Unit
             Message = ('{0} is over the complexity ceiling: cyclomatic {1} (max {2}), cognitive {3} (max {4}).' -f
-                $v.Unit, $v.Cyclomatic, $ceiling.Cyclomatic, $v.Cognitive, $ceiling.Cognitive)
+                $v.Unit, $v.Cyclomatic, $b.MaxCyclomatic, $v.Cognitive, $b.MaxCognitive)
             Extent  = Get-PSCxRuleExtent -Ast $Ast -Line $v.Line
         }
     }

@@ -299,18 +299,13 @@ function Get-PSCxSarifDocument {
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)] [AllowEmptyCollection()] [object[]]$Violation,
-        [Parameter(Mandatory)] [string]$ModuleVersion,
-        [Parameter(Mandatory)] [int]$MaxCyclomatic,
-        [Parameter(Mandatory)] [int]$MaxCognitive,
-        # File -> ceilings for the files a per-path override reaches, as Get-PSCxFileCeiling builds
-        # it; read here rather than resolved, because this file is a sink and decides nothing.
-        [AllowEmptyCollection()] [hashtable]$FileCeiling = @{}
+        # Each unit over a ceiling with the ceilings it faced, as Get-PSCxBreach gives them. They
+        # arrive with the unit because this file is a sink and decides nothing.
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [object[]]$Breach,
+        [Parameter(Mandatory)] [string]$ModuleVersion
     )
-    $results = @(foreach ($u in $Violation) {
-            $ceiling = $FileCeiling[[string]$u.File]
-            Get-PSCxSarifResult -Unit $u -MaxCyclomatic ($ceiling.Cyclomatic ?? $MaxCyclomatic) `
-                -MaxCognitive ($ceiling.Cognitive ?? $MaxCognitive)
+    $results = @(foreach ($b in $Breach) {
+            Get-PSCxSarifResult -Unit $b.Unit -MaxCyclomatic $b.MaxCyclomatic -MaxCognitive $b.MaxCognitive
         })
     return [ordered]@{
         '$schema' = 'https://json.schemastore.org/sarif-2.1.0.json'
@@ -353,7 +348,8 @@ function Write-PSCxGateArtifact {
     param(
         [Parameter(Mandatory)] $Scan,
         [Parameter(Mandatory)] [bool]$Passed,
-        [Parameter(Mandatory)] [AllowEmptyCollection()] [object[]]$Violation,
+        # Each unit over a ceiling with the ceilings it faced, as Get-PSCxBreach gives them.
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [object[]]$Breach,
         [Parameter(Mandatory)] [AllowEmptyCollection()] [object[]]$Accept,
         [Parameter(Mandatory)] [int]$MaxCyclomatic,
         [Parameter(Mandatory)] [int]$MaxCognitive,
@@ -361,9 +357,8 @@ function Write-PSCxGateArtifact {
         # empty are different answers, and a consumer iterating this should not have to tell them
         # apart.
         [AllowEmptyCollection()] [object[]]$Baselined = @(),
-        # The per-path overrides that applied and the ceilings they gave each file (#164).
+        # The per-path overrides that applied (#164).
         [AllowEmptyCollection()] [object[]]$Override = @(),
-        [AllowEmptyCollection()] [hashtable]$FileCeiling = @{},
         # The config's path as a record names a File, or empty for a run with none.
         [AllowEmptyString()] [string]$Config,
         [AllowEmptyString()] [string]$ReportPath,
@@ -374,7 +369,7 @@ function Write-PSCxGateArtifact {
             MaxCyclomatic = $MaxCyclomatic
             MaxCognitive  = $MaxCognitive
             Passed        = $Passed
-            Violations    = $Violation
+            Violations    = @($Breach | ForEach-Object { $_.Unit })
             Accepted      = $Accept
             Baselined     = $Baselined
             Overrides     = $Override
@@ -385,9 +380,7 @@ function Write-PSCxGateArtifact {
                 -ModuleVersion (Get-PSCxModuleVersion) -GeneratedAt (Get-Date) -Gate $gate)
     }
     if ($SarifPath) {
-        Save-PSCxDocument -Path $SarifPath -Document (Get-PSCxSarifDocument -Violation $Violation `
-                -ModuleVersion (Get-PSCxModuleVersion) -MaxCyclomatic $MaxCyclomatic -MaxCognitive $MaxCognitive `
-                -FileCeiling $FileCeiling)
+        Save-PSCxDocument -Path $SarifPath -Document (Get-PSCxSarifDocument -Breach $Breach -ModuleVersion (Get-PSCxModuleVersion))
     }
 }
 

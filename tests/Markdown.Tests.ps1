@@ -23,12 +23,16 @@ BeforeAll {
         }
     }
     function script:Gate {
-        param([bool]$Passed = $true, [object[]]$Violations = @(), [object[]]$Overrides = @(), [hashtable]$FileCeiling = @{},
+        param([bool]$Passed = $true, [object[]]$Breaches = @(), [object[]]$Overrides = @(),
             [string]$Config = '', [object[]]$Accepted = @(), [object[]]$Baselined = @())
         return [pscustomobject]@{
-            Passed = $Passed; Violations = $Violations; MaxCyclomatic = 15; MaxCognitive = 14; Overrides = $Overrides
-            FileCeiling = $FileCeiling; Config = $Config; Accepted = $Accepted; Baselined = $Baselined
+            Passed = $Passed; Breaches = $Breaches; MaxCyclomatic = 15; MaxCognitive = 14; Overrides = $Overrides
+            Config = $Config; Accepted = $Accepted; Baselined = $Baselined
         }
+    }
+    function script:Breach {
+        param($Unit, [int]$MaxCyc = 15, [int]$MaxCog = 14)
+        return [pscustomobject]@{ Unit = $Unit; MaxCyclomatic = $MaxCyc; MaxCognitive = $MaxCog }
     }
 }
 
@@ -111,7 +115,7 @@ Describe 'the headline' {
     It 'gives the verdict and its terms, for a gate' {
         Get-PSCxMarkdownHeadline -Scan (Scan @(Unit)) -Gate (Gate) |
             Should-Be '**Gate passed**. Measured 1 unit(s) in 1 file(s) against cyclomatic 15 and cognitive 14.'
-        Get-PSCxMarkdownHeadline -Scan (Scan @(Unit)) -Gate (Gate -Passed $false -Violations @((Unit), (Unit)) -Overrides @(1)) |
+        Get-PSCxMarkdownHeadline -Scan (Scan @(Unit)) -Gate (Gate -Passed $false -Breaches @((Breach (Unit)), (Breach (Unit))) -Overrides @(1)) |
             Should-Be '**Gate failed** -- 2 unit(s) over a ceiling. Measured 1 unit(s) in 1 file(s) against cyclomatic 15 and cognitive 14, with 1 per-path override(s).'
     }
 }
@@ -144,14 +148,14 @@ Describe 'what the summary says it did not cover' {
 
 Describe 'the breaches' {
     It 'puts a single breach on one row' {
-        $lines = Get-PSCxMarkdownBreach -Gate (Gate -Violations @(Unit 'a.ps1' -Name 'A' -Cyc 20 -Line 4))
+        $lines = Get-PSCxMarkdownBreach -Gate (Gate -Breaches @(Breach (Unit 'a.ps1' -Name 'A' -Cyc 20 -Line 4)))
         $lines[-1] | Should-Be '| A | a.ps1:4 | 20 / 15 | 0 / 14 |'
         $lines.Count | Should-Be 6
     }
 
     It 'lists every one with the ceiling its file faced' {
-        $v = @((Unit 'a.ps1' -Name 'A' -Cyc 20 -Cog 3 -Line 4), (Unit 'b.ps1' -Name 'B' -Cyc 2 -Cog 30 -Line 9))
-        $lines = Get-PSCxMarkdownBreach -Gate (Gate -Violations $v -FileCeiling @{ 'b.ps1' = [pscustomobject]@{ Cyclomatic = 5; Cognitive = 25 } })
+        $b = @((Breach (Unit 'a.ps1' -Name 'A' -Cyc 20 -Cog 3 -Line 4)), (Breach (Unit 'b.ps1' -Name 'B' -Cyc 2 -Cog 30 -Line 9) -MaxCyc 5 -MaxCog 25))
+        $lines = Get-PSCxMarkdownBreach -Gate (Gate -Breaches $b)
         $lines | Should-BeCollection @(
             '', '### Over a ceiling', ''
             '| Unit | Where | Cyclomatic / max | Cognitive / max |', '| --- | --- | --- | --- |'
@@ -205,7 +209,7 @@ Describe 'the whole summary' {
     It 'adds the scope notes, the breaches and the comparison when there are any' {
         $v = Unit 'a.ps1' -Name 'Big' -Cyc 20
         $c = [pscustomobject]@{ New = @(); Worse = @(); Better = @() }
-        $md = Get-PSCxMarkdownDocument -Scan (Scan @($v) -Excluded @('g.ps1')) -Top 3 -Gate (Gate -Passed $false -Violations @($v)) -Comparison $c -BaseName 'b.json'
+        $md = Get-PSCxMarkdownDocument -Scan (Scan @($v) -Excluded @('g.ps1')) -Top 3 -Gate (Gate -Passed $false -Breaches @(Breach $v)) -Comparison $c -BaseName 'b.json'
         $md | Should-BeLikeString "*`n`n1 file(s) excluded by the config.`n*"
         # ? for the backticks: in a -like pattern a backtick is the escape character.
         $md | Should-BeLikeString '*### Over a ceiling*### Most complex units (top 3)*### Per file*### Compared with ?b.json?*'
