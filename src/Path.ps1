@@ -199,7 +199,8 @@ function Get-PSCxPlace {
     # Known before the link is followed, so links that lead round in a circle come back to a name
     # instead of going round for ever.
     $Known[$Path] = $place
-    $link = Get-PSCxLink -Path $place.Real
+    # By Named, because PowerShell 7.0 to 7.2 cannot look in a folder whose volume is named by its id.
+    $link = Get-PSCxLink -Path $place.Named
     if (-not $link) { return $place }
     $target = $ByText ? [System.IO.Path]::GetFullPath((Resolve-PSCxVolumeTarget -Target $link.Target), $directory.Named) :
         [System.IO.Path]::Combine($directory.Named, $link.Target)

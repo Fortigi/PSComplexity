@@ -533,7 +533,12 @@ Describe 'a link whose target has .. in it (#277)' {
             # A full path that is not there, so only the mocked links are links.
             $script:ruleRoot = Join-Path $script:work 'rule'
             Mock Get-PSCxLink {
-                $link = $script:linked[[System.IO.Path]::GetRelativePath($script:ruleRoot, $Path).Replace('\', '/')]
+                $name = [System.IO.Path]::GetRelativePath($script:ruleRoot, $Path).Replace('\', '/')
+                # A link in a folder is also there under the name of a junction to that folder.
+                foreach ($junction in 'near/JJ/', 'near/J/') {
+                    if ($name.StartsWith($junction)) { $name = 'far/a/b/' + $name.Substring($junction.Length) }
+                }
+                $link = $script:linked[$name]
                 if ($link) { [pscustomobject]@{ Target = $link.Target.Replace('*', $script:ruleRoot); Junction = [bool]$link.J } }
             }
             function script:Place {
