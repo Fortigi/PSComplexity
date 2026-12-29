@@ -5,6 +5,16 @@ All notable changes to PSComplexity are documented here. Format follows
 
 ## [Unreleased]
 
+## [0.8.3] - 2026-12-30
+
+### For consumers
+
+**On Windows, a changed file behind a symbolic link with `..` in its target is matched to the right file.** For
+such a link `-ChangedFile` and `-ChangedDiff` could look in another folder than Windows does. The gate then
+missed the change, or stopped because of a file that had not been read. Windows takes `..` out of a link's
+target before it follows other links in it, and treats a junction differently from a symbolic link. The gate
+now does the same. On Linux and macOS nothing changes.
+
 ## [0.8.2] - 2026-12-29
 
 ### For consumers

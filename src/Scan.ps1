@@ -126,7 +126,7 @@ function Get-PSCxChangedSet {
         [Parameter(Mandatory)] [System.StringComparison]$PathComparison
     )
     $set = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::FromComparison($PathComparison))
-    $known = [System.Collections.Generic.Dictionary[string, string]]::new()
+    $known = [System.Collections.Generic.Dictionary[string, object]]::new()
     foreach ($f in $ChangedFile) {
         if ([string]::IsNullOrWhiteSpace($f)) { continue }
         [void]$set.Add((Get-PSCxFileKey -Path (Resolve-PSCxWrittenPath -Path $f -Root $Root) -Root $Root -PathComparison $PathComparison -Known $known))
@@ -151,7 +151,7 @@ function Get-PSCxChangedLine {
         [Parameter(Mandatory)] [System.StringComparison]$PathComparison
     )
     $lines = [hashtable]::new([System.StringComparer]::FromComparison($PathComparison))
-    $known = [System.Collections.Generic.Dictionary[string, string]]::new()
+    $known = [System.Collections.Generic.Dictionary[string, object]]::new()
     foreach ($file in $Diff.Keys) {
         $key = Get-PSCxFileKey -Path (Resolve-PSCxWrittenPath -Path $file -Root $Root) -Root $Root -PathComparison $PathComparison -Known $known
         if (-not $lines.ContainsKey($key)) { $lines[$key] = [System.Collections.Generic.List[object]]::new() }
@@ -257,7 +257,7 @@ function Get-PSCxReachableDirectory {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)] [AllowEmptyCollection()] [string[]]$Directory,
-        [Parameter(Mandatory)] [AllowEmptyCollection()] [System.Collections.Generic.Dictionary[string, string]]$Known
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [System.Collections.Generic.Dictionary[string, object]]$Known
     )
     $queue = [System.Collections.Generic.List[string]]::new($Directory)
     $walked = [System.Collections.Generic.HashSet[string]]::new()
@@ -295,7 +295,7 @@ function Get-PSCxUnreadChange {
         [Parameter(Mandatory)] [System.StringComparison]$PathComparison,
         $Exclude
     )
-    $known = [System.Collections.Generic.Dictionary[string, string]]::new()
+    $known = [System.Collections.Generic.Dictionary[string, object]]::new()
     $reached = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::FromComparison($PathComparison))
     foreach ($s in $Seen) { [void]$reached.Add((Get-PSCxFileKey -Path $s -Root $Root -PathComparison $PathComparison -Known $known)) }
     $missed = @($ChangedSet | Where-Object { -not $reached.Contains($_) -and [System.IO.Path]::GetExtension($_) -in '.ps1', '.psm1' })
@@ -819,7 +819,7 @@ function Test-PSCxSelectedFile {
         [Parameter(Mandatory)] [System.StringComparison]$PathComparison,
         [System.Collections.Generic.HashSet[string]]$ChangedSet,
         # The walk's real paths so far (Get-PSCxRealPath). Only a changed set asks for them.
-        [System.Collections.Generic.Dictionary[string, string]]$Known = [System.Collections.Generic.Dictionary[string, string]]::new(),
+        [System.Collections.Generic.Dictionary[string, object]]$Known = [System.Collections.Generic.Dictionary[string, object]]::new(),
         # The resolved config's Exclude -- Base, Pattern, Regex -- or $null for none.
         $Exclude,
         [System.Collections.Generic.List[string]]$Excluded
@@ -878,7 +878,7 @@ function Get-PSCxPathScan {
         [switch]$Detailed
     )
     $root = Get-PSCxWorkingRoot
-    $known = [System.Collections.Generic.Dictionary[string, string]]::new()
+    $known = [System.Collections.Generic.Dictionary[string, object]]::new()
     foreach ($p in $Path) {
         $files = Get-PSCxSourceFile -Path $p -Recurse:$Recurse
         # Recorded BEFORE the changed-file filter, because "this path is not there" and "nothing in

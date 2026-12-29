@@ -104,47 +104,78 @@ function ConvertFrom-PSCxGitPath {
     }
 }
 
-function Get-PSCxLinkTarget {
-    # Where a symbolic link or junction points, as the link writes it, or nothing for anything else.
-    [OutputType([string])]
+function Get-PSCxLink {
+    # A symbolic link or junction: Target, where it points as the link writes it, and Junction, which of
+    # the two it is. Nothing for anything else.
+    [OutputType([pscustomobject])]
     [CmdletBinding()]
     param([Parameter(Mandatory)] [string]$Path)
     $attributes = [int][System.IO.FileInfo]::new($Path).Attributes
     # -1 for a path that is not there, which has every flag set. A deleted file is an ordinary entry
     # in a change list, and asking Get-Item about it would be an error of its own.
     if ($attributes -eq -1 -or -not ($attributes -band [int][System.IO.FileAttributes]::ReparsePoint)) { return }
+    $item = Get-Item -LiteralPath $Path -Force
     # Target rather than .NET's ResolveLinkTarget, which PowerShell 7.0 and 7.1 do not have. Empty for
     # a reparse point that is no link, such as a file kept in the cloud.
-    return [string](Get-Item -LiteralPath $Path -Force).Target
+    $target = [string]$item.Target
+    if ($target) { return [pscustomobject]@{ Target = $target; Junction = $item.LinkType -eq 'Junction' } }
 }
 
 function Get-PSCxRealPath {
-    # A full path with every link in it followed, one directory at a time from the top.
-    #
-    # By segment and not by text: `..` after a link means the parent of what the link points to.
+    # A full path, without `..` in it, with every link in it followed.
     [OutputType([string])]
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)] [string]$Path,
         # Answers already worked out, shared by the caller across a run: the files of one directory
         # ask the same question about it. A Dictionary, because it compares exactly.
-        [Parameter(Mandatory)] [AllowEmptyCollection()] [System.Collections.Generic.Dictionary[string, string]]$Known
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [System.Collections.Generic.Dictionary[string, object]]$Known
     )
-    $answer = $Known[$Path]
-    if ($answer) { return $answer }
+    return (Get-PSCxPlace -Path $Path -Known $Known).Real
+}
+
+function Get-PSCxPlace {
+    # Where a full path leads, one directory at a time from the top: Real, with every link followed, and
+    # Named, with symbolic links followed and junctions kept.
+    #
+    # Both, because the systems read `..` in a symbolic link's target differently:
+    #   * Linux and macOS follow the links in front of it first. `hop/../x` is beside what hop points to.
+    #   * Windows takes `..` out of the text first. `hop\..\x` is beside hop itself. And it reads the
+    #     target from the directory by the name it was reached under, in which a junction still stands
+    #     and a symbolic link does not. So one link leads to two places when a junction leads to it too.
+    # Without junctions Named and Real are the same, so only the reading of `..` needs a choice.
+    [OutputType([pscustomobject])]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [string]$Path,
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [System.Collections.Generic.Dictionary[string, object]]$Known,
+        # Windows' reading. A parameter, so both are testable on either system.
+        [bool]$ByText = $IsWindows
+    )
+    if ($Known[$Path]) { return $Known[$Path] }
     $parent = [System.IO.Path]::GetDirectoryName($Path)
     # The top: a drive, a share or /.
-    if (-not $parent) { return $Path }
-    $directory = Get-PSCxRealPath -Path $parent -Known $Known
+    if (-not $parent) { return [pscustomobject]@{ Named = $Path; Real = $Path } }
+    $directory = Get-PSCxPlace -Path $parent -Known $Known -ByText $ByText
     $name = [System.IO.Path]::GetFileName($Path)
     if ($name -in '', '.') { return $directory }
-    if ($name -eq '..') { return [System.IO.Path]::GetDirectoryName($directory) ?? $directory }
-    $answer = [System.IO.Path]::Combine($directory, $name)
+    if ($name -eq '..') {
+        $above = [System.IO.Path]::GetDirectoryName($directory.Real) ?? $directory.Real
+        return Get-PSCxPlace -Path $above -Known $Known -ByText $ByText
+    }
+    $place = [pscustomobject]@{
+        Named = [System.IO.Path]::Combine($directory.Named, $name)
+        Real  = [System.IO.Path]::Combine($directory.Real, $name)
+    }
     # Known before the link is followed, so links that lead round in a circle come back to a name
     # instead of going round for ever.
-    $Known[$Path] = $answer
-    $target = Get-PSCxLinkTarget -Path $answer
-    if ($target) { $Known[$Path] = Get-PSCxRealPath -Path ([System.IO.Path]::Combine($directory, $target)) -Known $Known }
+    $Known[$Path] = $place
+    $link = Get-PSCxLink -Path $place.Real
+    if (-not $link) { return $place }
+    $target = $ByText ? [System.IO.Path]::GetFullPath($link.Target, $directory.Named) :
+        [System.IO.Path]::Combine($directory.Named, $link.Target)
+    $end = Get-PSCxPlace -Path $target -Known $Known -ByText $ByText
+    $Known[$Path] = [pscustomobject]@{ Named = $link.Junction ? $place.Named : $end.Named; Real = $end.Real }
     return $Known[$Path]
 }
 
@@ -158,7 +189,7 @@ function Get-PSCxFileKey {
         [Parameter(Mandatory)] [string]$Path,
         [Parameter(Mandatory)] [string]$Root,
         [Parameter(Mandatory)] [System.StringComparison]$PathComparison,
-        [Parameter(Mandatory)] [AllowEmptyCollection()] [System.Collections.Generic.Dictionary[string, string]]$Known
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [System.Collections.Generic.Dictionary[string, object]]$Known
     )
     return Get-PSCxRelativePath -Path (Get-PSCxRealPath -Path $Path -Known $Known) `
         -Root (Get-PSCxRealPath -Path $Root -Known $Known) -PathComparison $PathComparison
@@ -265,7 +296,7 @@ function Get-PSCxHoldingDirectory {
         [Parameter(Mandatory)] [string]$Root,
         [Parameter(Mandatory)] [System.StringComparison]$PathComparison
     )
-    $known = [System.Collections.Generic.Dictionary[string, string]]::new()
+    $known = [System.Collections.Generic.Dictionary[string, object]]::new()
     $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::FromComparison($PathComparison))
     $relative = @($Name | Where-Object { $_ -and -not [System.IO.Path]::IsPathRooted($_) } | Select-Object -Unique)
     $next = $Start
