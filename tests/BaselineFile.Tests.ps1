@@ -416,6 +416,34 @@ Describe 'a baseline with a directory, in a copy without .git (#269)' {
         (RunFrom '.' @(Unit -File 'pkg/src/A.ps1')).Count | Should-Be 1
     }
 
+    It 'refuses two copies of the package, also when the baseline is in one of them: <At> (#273)' -ForEach @(
+        @{ At = 'copy/pkg/own.json'; File = 'copy/pkg/src/A.ps1', 'pkg/src/A.ps1'; Root = 'copy' }
+        @{ At = 'copy/base.json'; File = 'copy/pkg/src/A.ps1', 'pkg/src/A.ps1'; Root = 'copy' }
+        # Where it is does not say which it holds: kept in the outer one, or in another package of the same
+        # name, it can be the baseline of the other file.
+        @{ At = 'pkg/own.json'; File = 'pkg/pkg/src/A.ps1', 'pkg/src/A.ps1'; Root = 'pkg' }
+        @{ At = 'services/pkg/b.json'; File = 'pkg/src/A.ps1', 'services/pkg/src/A.ps1'; Root = '.' }
+    ) {
+        Copied $File $At 'pkg'
+        foreach ($f in $File) {
+            { RunFrom '.' @(Unit -File $f) } | Should-Throw -ExceptionMessage "*These all hold a file it names: '*pkg', '*pkg'. Keep .git in this copy, or make an empty folder of that name in its root."
+        }
+        # As the message says to. Then it holds the one it was written for, and not the other.
+        New-Item -ItemType Directory -Path (Join-Path $script:copy "$Root/.git") | Out-Null
+        (RunFrom '.' @(Unit -File $File[0])).Count | Should-Be 1
+        { RunFrom '.' @(Unit -File $File[1]) } | Should-Throw -ExceptionMessage "*$($File[0]) Invoke-Thing is recorded but no such unit*"
+    }
+
+    It 'takes a folder of the recorded name inside a package copied under another name, unless told (#273)' {
+        # The limit the README describes, and the way out that it gives.
+        $files = 'app/src/A.ps1', 'app/pkg/src/A.ps1'
+        Copied $files 'app/own.json' 'pkg'
+        (RunFrom 'app' @(Unit -File 'pkg/src/A.ps1')).Count | Should-Be 1
+        Copied $files 'app/own.json' 'app'
+        (RunFrom 'app' @(Unit)).Count | Should-Be 1
+        { RunFrom 'app' @(Unit -File 'pkg/src/A.ps1') } | Should-Throw -ExceptionMessage '*src/A.ps1 Invoke-Thing is recorded but no such unit*'
+    }
+
     It 'refuses when two directories can be meant, in the gate and in an update' {
         # Written in the root and kept in the package. Nothing says which of the two src/A.ps1 it holds.
         Copied $script:both 'pkg/base.json' '.'

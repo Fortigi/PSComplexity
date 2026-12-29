@@ -1,5 +1,7 @@
 # Example: PSComplexity as a gate in Azure Pipelines.
 #
+# Not tried in a real Azure DevOps project yet.
+#
 # Copy into your repository as azure-pipelines.yml (or add the steps to an existing pipeline).
 # Assumes your PowerShell lives under ./src and the pipeline runs from the repository root, so
 # the paths in the report and the SARIF are repo-relative -- which is what Azure DevOps and
