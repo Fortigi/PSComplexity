@@ -131,7 +131,36 @@ function Get-PSCxRealPath {
         # ask the same question about it. A Dictionary, because it compares exactly.
         [Parameter(Mandatory)] [AllowEmptyCollection()] [System.Collections.Generic.Dictionary[string, object]]$Known
     )
-    return (Get-PSCxPlace -Path $Path -Known $Known).Real
+    $real = (Get-PSCxPlace -Path $Path -Known $Known).Real
+    # A file that is there cannot really be somewhere that is not. Then a link was read wrong here, and
+    # passing over the file would hide it.
+    if (-not (Test-PSCxEntryExist -Path $real) -and (Test-PSCxEntryExist -Path $Path)) {
+        throw "Cannot tell where '$Path' really is. A link in it seems to lead to '$real', which is not there. Name the file by its real path."
+    }
+    return $real
+}
+
+function Resolve-PSCxVolumeTarget {
+    # A link target on Windows as a path. One that names a volume by its id (mountvol shows them) comes from
+    # Get-Item without the \\?\ in front, and so looks like a relative path. It gets its drive letter, because
+    # that is how every other path names the volume; one without a letter keeps the id.
+    [OutputType([string])]
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [string]$Target)
+    if ($Target -notmatch '^(?:\\\\\?\\)?(Volume\{[^\\]+\}\\)(.*)$') { return $Target }
+    $volume, $rest = ('\\?\' + $Matches[1]), $Matches[2]
+    $letter = Get-PSCxVolumeLetter -Volume $volume
+    return ($letter ? "$letter\" : $volume) + $rest
+}
+
+function Get-PSCxVolumeLetter {
+    # The drive letter (C:) of a volume id, or nothing for a volume without one.
+    [OutputType([string])]
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [string]$Volume)
+    foreach ($v in Get-CimInstance -ClassName Win32_Volume -Property DeviceID, DriveLetter) {
+        if ($v.DeviceID -eq $Volume) { return $v.DriveLetter }
+    }
 }
 
 function Get-PSCxPlace {
@@ -172,7 +201,7 @@ function Get-PSCxPlace {
     $Known[$Path] = $place
     $link = Get-PSCxLink -Path $place.Real
     if (-not $link) { return $place }
-    $target = $ByText ? [System.IO.Path]::GetFullPath($link.Target, $directory.Named) :
+    $target = $ByText ? [System.IO.Path]::GetFullPath((Resolve-PSCxVolumeTarget -Target $link.Target), $directory.Named) :
         [System.IO.Path]::Combine($directory.Named, $link.Target)
     $end = Get-PSCxPlace -Path $target -Known $Known -ByText $ByText
     $Known[$Path] = [pscustomobject]@{ Named = $link.Junction ? $place.Named : $end.Named; Real = $end.Real }

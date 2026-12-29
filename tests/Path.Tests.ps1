@@ -398,8 +398,8 @@ Describe 'the real path of a file (#244)' {
         $path = Join-Path $script:links 'lnk/a.ps1'
         [void](Get-PSCxRealPath -Path $path -Known $known)
         $known[(Join-Path $script:links 'lnk')].Real | Should-Be (Join-Path $script:links 'src')
-        $known[$path] = [pscustomobject]@{ Real = 'remembered' }
-        Get-PSCxRealPath -Path $path -Known $known | Should-Be 'remembered'
+        $known[$path] = [pscustomobject]@{ Real = $script:links }
+        Get-PSCxRealPath -Path $path -Known $known | Should-Be $script:links
     }
 
     It 'finds no link, and no error, for what is not one or is not there, without asking for an item' {
@@ -438,6 +438,71 @@ Describe 'the real path of a file (#244)' {
         # Case by the run's rule.
         $upper = Join-Path $plain 'SRC/a.ps1'
         Get-PSCxFileKey -Path $upper -Root (Join-Path $plain 'src') -PathComparison OrdinalIgnoreCase -Known (NewKnown) | Should-Be 'a.ps1'
+    }
+}
+
+Describe 'a link that names a volume by its id' {
+    # Any junction can be made that way, and a mounted folder always is. Windows only.
+    It 'turns <Target> into <Path>' -ForEach @(
+        @{ Target = 'Volume{1-a}\src\a'; Path = 'D:\src\a' }
+        @{ Target = 'Volume{1-a}\'; Path = 'D:\' }
+        @{ Target = '\\?\Volume{1-a}\src'; Path = 'D:\src' }
+        # No letter: only its id names it.
+        @{ Target = 'Volume{2-b}\src'; Path = '\\?\Volume{2-b}\src' }
+        @{ Target = 'C:\Volume{1-a}\src'; Path = 'C:\Volume{1-a}\src' }
+        @{ Target = '..\src'; Path = '..\src' }
+    ) {
+        Mock Get-PSCxVolumeLetter { $Volume -eq '\\?\Volume{1-a}\' ? 'D:' : $null }
+        Resolve-PSCxVolumeTarget -Target $Target | Should-Be $Path
+    }
+
+    It 'asks Windows for the letter' {
+        # Not a command on Linux, so there is nothing to mock without this.
+        Set-Item -Path function:Get-CimInstance -Value { }
+        Mock Get-CimInstance {
+            [pscustomobject]@{ DeviceID = '\\?\Volume{0}\'; DriveLetter = 'C:' }
+            [pscustomobject]@{ DeviceID = '\\?\Volume{1}\'; DriveLetter = 'D:' }
+            [pscustomobject]@{ DeviceID = '\\?\Volume{2}\'; DriveLetter = $null }
+        }
+        Get-PSCxVolumeLetter -Volume '\\?\Volume{1}\' | Should-Be 'D:'
+        Get-PSCxVolumeLetter -Volume '\\?\Volume{2}\' | Should-BeFalsy
+        Get-PSCxVolumeLetter -Volume '\\?\Volume{3}\' | Should-BeFalsy
+    }
+
+    It 'follows one <Case> on this disk' -Skip:(-not $IsWindows) -ForEach @(@{ Case = 'by its letter' }, @{ Case = 'without a letter' }) {
+        $root = NewDir "id-$([System.Guid]::NewGuid().ToString('N'))"
+        $folder = Join-Path $root 'inner'
+        New-Item -ItemType Directory -Path $folder | Out-Null
+        'x' | Set-Content -LiteralPath (Join-Path $folder 'a.ps1')
+        $drive = $root.Substring(0, 2)
+        $id = (Get-CimInstance -ClassName Win32_Volume | Where-Object DriveLetter -EQ $drive).DeviceID
+        New-Item -ItemType Junction -Path (Join-Path $root 'plain') -Target $folder | Out-Null
+        cmd /c mklink /J (Join-Path $root 'byId') "$id$($root.Substring(3))" | Out-Null
+        if ($Case -eq 'without a letter') { Mock Get-PSCxVolumeLetter { } }
+        # Through a second link behind the id, so a folder named by an id can be looked in too.
+        $named = [System.IO.Path]::Combine($root, 'byId', 'plain', 'a.ps1')
+        [System.IO.File]::ReadAllText($named).Trim() | Should-Be 'x'
+        Get-PSCxRealPath -Path $named -Known (NewKnown) | Should-Be (Join-Path $folder 'a.ps1')
+        $behind = [System.IO.Path]::Combine($root, 'byId', 'inner', 'a.ps1')
+        Get-PSCxRealPath -Path $behind -Known (NewKnown) |
+            Should-Be ($Case -eq 'by its letter' ? (Join-Path $folder 'a.ps1') : "$id$($folder.Substring(3))\a.ps1")
+    }
+}
+
+Describe 'a link that was read wrong' {
+    BeforeAll {
+        $script:wrongLink = Join-Path $script:work "wrong-$([System.Guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Path $script:wrongLink | Out-Null
+        Mock Get-PSCxPlace { [pscustomobject]@{ Real = "$Path-elsewhere" } }
+    }
+
+    It 'refuses a file that is there and seems to lead to nothing' {
+        { Get-PSCxRealPath -Path $script:wrongLink -Known (NewKnown) } |
+            Should-Throw -ExceptionMessage "Cannot tell where '$($script:wrongLink)' really is.*seems to lead to '$($script:wrongLink)-elsewhere'*"
+    }
+
+    It 'takes a deleted file, which is nowhere under either name' {
+        Get-PSCxRealPath -Path "$($script:wrongLink)-gone" -Known (NewKnown) | Should-Be "$($script:wrongLink)-gone-elsewhere"
     }
 }
 

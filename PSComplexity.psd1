@@ -22,6 +22,7 @@
             ReleaseNotes = 'PSComplexity 0.8.3
 
 - On Windows, a changed file behind a symbolic link with .. in its target is matched to the right file.
+- On Windows, a changed file behind a junction that names its volume by an id is no longer passed over.
 
 Full release notes: https://github.com/Fortigi/PSComplexity/releases/tag/v0.8.3'
         }

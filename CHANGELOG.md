@@ -15,6 +15,11 @@ missed the change, or stopped because of a file that had not been read. Windows 
 target before it follows other links in it, and treats a junction differently from a symbolic link. The gate
 now does the same. On Linux and macOS nothing changes.
 
+**On Windows, a changed file behind a junction that names its volume by an id is no longer passed over.** Such a
+target starts with `\\?\Volume{`, and a drive mounted in a folder always has one. When the path and the changed
+file reached the file in two ways, one of them through such a junction, `-ChangedFile` or `-ChangedDiff` matched nothing
+and the gate passed.
+
 ## [0.8.2] - 2026-12-29
 
 ### For consumers
