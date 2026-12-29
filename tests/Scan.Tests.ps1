@@ -131,64 +131,6 @@ Describe 'Get-PSCxSourceFile' {
     }
 }
 
-Describe 'Get-PSCxRelativePath' {
-    It 'renders a path under the root relative, with forward slashes' {
-        $root = [System.IO.Path]::GetFullPath('/repo')
-        $file = Join-Path $root (Join-Path 'src' 'A.ps1')
-        Get-PSCxRelativePath -PathComparison $script:PathCmp -Path $file -Root $root | Should-Be 'src/A.ps1'
-    }
-
-    It 'decides what is under the root by the run path comparison, both ways (#151)' {
-        # On a case-sensitive file system /REPO is not /repo, so a file there is outside the root
-        # and keeps its full path. Ignoring case it is the same directory, the file is relative
-        # to it, and a config spelling the root in another case does not name one file twice.
-        $root = [System.IO.Path]::GetFullPath('/repo')
-        $file = Join-Path ([System.IO.Path]::GetFullPath('/REPO')) 'A.ps1'
-        Get-PSCxRelativePath -PathComparison Ordinal -Path $file -Root $root |
-            Should-BeString $file.Replace([System.IO.Path]::DirectorySeparatorChar, '/') -CaseSensitive
-        Get-PSCxRelativePath -PathComparison OrdinalIgnoreCase -Path $file -Root $root | Should-BeString 'A.ps1' -CaseSensitive
-    }
-
-    It 'resolves a RELATIVE path against Root, not the working directory' {
-        # GetFullPath alone silently uses the CWD, so the function only gave the right answer
-        # while its caller happened to pass an absolute path AND a Root equal to the CWD -- two
-        # conditions that both had to hold and neither of which was stated.
-        Get-PSCxRelativePath -PathComparison $script:PathCmp -Path 'src/A.ps1' -Root ([System.IO.Path]::GetFullPath('/repo')) |
-            Should-Be 'src/A.ps1'
-    }
-
-    It 'keeps the FULL path for a file outside the root' {
-        # A ../../ chain says less than the absolute path does and is no more portable, so
-        # pretending would only hide where the file came from.
-        $out = Get-PSCxRelativePath -PathComparison $script:PathCmp -Path ([System.IO.Path]::GetFullPath('/elsewhere/B.ps1')) `
-            -Root ([System.IO.Path]::GetFullPath('/repo'))
-        $out | Should-BeLikeString '*elsewhere/B.ps1'
-        $out | Should-NotBeLikeString '..*'
-    }
-
-    It 'treats a root with and without a trailing separator alike' {
-        $root = [System.IO.Path]::GetFullPath('/repo')
-        $sep = [System.IO.Path]::DirectorySeparatorChar
-        $file = Join-Path $root (Join-Path 'src' 'A.ps1')
-        (Get-PSCxRelativePath -PathComparison $script:PathCmp -Path $file -Root $root) |
-            Should-Be (Get-PSCxRelativePath -PathComparison $script:PathCmp -Path $file -Root ($root + $sep))
-    }
-
-    It 'separates every level with a forward slash' {
-        # Asserted as the exact string it should be, on BOTH platforms.
-        #
-        # Written as "contains no DirectorySeparatorChar" this passed on Windows and failed on
-        # Linux, where that character IS '/' and the correct answer is full of them. The claim it
-        # was reaching for -- that the code replaces the PLATFORM separator rather than a literal
-        # backslash -- is a no-op on Linux and therefore not observable there at all, which
-        # CLAUDE.md already records as the reason a hard-coded backslash once survived every
-        # mutant while looking tested. An exact expectation says the observable half on both.
-        $root = [System.IO.Path]::GetFullPath('/repo')
-        $file = Join-Path $root (Join-Path 'a' (Join-Path 'b' 'C.ps1'))
-        Get-PSCxRelativePath -PathComparison $script:PathCmp -Path $file -Root $root | Should-Be 'a/b/C.ps1'
-    }
-}
-
 Describe 'Get-PSCxUnitRecord' {
     It 'carries the published fields, and only those, without -Detailed' {
         $r = Get-PSCxUnitRecord -File 'src/A.ps1' -Unit 'Get-A' -Line 3 -Cyclomatic 2 -Cognitive 1 -MetricVersion 1
@@ -427,12 +369,6 @@ Describe 'a provider-qualified path, which is what a UNC path becomes (#171)' {
         # something was returned.
         $files = Get-PSCxSourceFile -Path (& $script:qualify $script:plainFlat)
         ($files -join '|') | Should-Be $script:plainFlat
-    }
-
-    It 'reads the working root as a file-system path from a qualified location' {
-        Push-Location -LiteralPath (& $script:qualify $script:plainWork)
-        try { Get-PSCxWorkingRoot | Should-Be $script:plainWork }
-        finally { Pop-Location }
     }
 
     It 'measures a qualified file exactly as it measures the plain one' {
@@ -1114,6 +1050,10 @@ Describe 'Get-PSCxScanFault' {
         return [pscustomobject]@{ Units = @($Units); Unmatched = @($Unmatched); UnreadChange = @($UnreadChange) }
     }
 
+    function script:Missed { param([string[]]$File, [bool]$Certain = $true)
+        return @($File | ForEach-Object { [pscustomobject]@{ File = $_; Certain = $Certain } })
+    }
+
     It 'is silent for a run that measured something and found every path' {
         Get-PSCxScanFault -Scan (FakeScan @('u') @()) -Path @('./src') -Filtered $false -Recurse |
             Should-BeNull
@@ -1146,15 +1086,15 @@ Describe 'Get-PSCxScanFault' {
     }
 
     It 'refuses a change that was not read, also when the run measured something' {
-        Get-PSCxScanFault -Scan (FakeScan @('u') @() @('src/sub/b.ps1')) -Path @('./src') -Filtered $true |
+        Get-PSCxScanFault -Scan (FakeScan @('u') @() (Missed 'src/sub/b.ps1')) -Path @('./src') -Filtered $true |
             Should-BeLikeString '*were not read: src/sub/b.ps1. Add -Recurse*'
-        Get-PSCxScanFault -Scan (FakeScan @('u') @() @('src/link/b.ps1')) -Path @('./src') -Filtered $true -Recurse |
+        Get-PSCxScanFault -Scan (FakeScan @('u') @() (Missed 'src/link/b.ps1')) -Path @('./src') -Filtered $true -Recurse |
             Should-BeLikeString '*were not read: src/link/b.ps1. Subdirectories were read*'
     }
 
     It 'names a path that is not there before a change that was not read' {
         Get-PSCxScanFault -Scan (FakeScan @('u') @(
-                [pscustomobject]@{ Path = '/nope'; Reason = 'no such path'; Exists = $false }) @('src/sub/b.ps1')) `
+                [pscustomobject]@{ Path = '/nope'; Reason = 'no such path'; Exists = $false }) (Missed 'src/sub/b.ps1')) `
             -Path @('./src', '/nope') -Filtered $true |
             Should-BeLikeString '*could not read 1 of the path(s)*'
     }
@@ -1171,7 +1111,7 @@ Describe 'a changed file under a given path that was not read (#240)' {
         function script:Unread {
             param([string[]]$Path, [string[]]$Changed, $Exclude, [switch]$Recurse)
             Push-Location $script:unread
-            try { return , (Get-PSCxScan -Path $Path -ChangedFile $Changed -Exclude $Exclude -Recurse:$Recurse).UnreadChange }
+            try { return , [string[]]@((Get-PSCxScan -Path $Path -ChangedFile $Changed -Exclude $Exclude -Recurse:$Recurse).UnreadChange | ForEach-Object File) }
             finally { Pop-Location }
         }
         function script:ExcludeSub {
@@ -1192,6 +1132,14 @@ Describe 'a changed file under a given path that was not read (#240)' {
         $unread = Unread './src' 'src/top.ps1', 'src/sub/b.ps1', 'src/sub/deep/c.ps1' -Recurse
         $unread -is [array] | Should-BeTrue
         $unread.Count | Should-Be 0
+    }
+
+    It 'looks for links only when a change was missed, because that walks the directories again' {
+        Mock Get-PSCxReachableDirectory { }
+        (Unread './src' 'src/top.ps1').Count | Should-Be 0
+        Should-NotInvoke Get-PSCxReachableDirectory
+        [void](Unread './src' 'src/top.ps1', 'src/sub/b.ps1')
+        Should-Invoke Get-PSCxReachableDirectory -Times 1 -Exactly
     }
 
     It 'lists nothing for a whole-tree run' {
@@ -1248,7 +1196,7 @@ Describe 'a changed file under a given path that was not read (#240)' {
             $scan = Get-PSCxScan -Path './src' -ChangedDiff $diff
         }
         finally { Pop-Location }
-        $scan.UnreadChange -join '|' | Should-Be 'src/sub/b.ps1'
+        $scan.UnreadChange.File -join '|' | Should-Be 'src/sub/b.ps1'
     }
 
     It 'gives no directory for a file or a path that is not there, and no error, beside one that is' {
@@ -1265,32 +1213,140 @@ Describe 'a changed file under a given path that was not read (#240)' {
     }
 }
 
-Describe 'Get-PSCxUnreadChangeFault' {
-    It 'is silent when every changed file was read' {
-        Get-PSCxUnreadChangeFault -File @() | Should-BeNull
+Describe 'a change named by another path than the gate uses (#244)' {
+    BeforeAll {
+        $script:alias = [System.IO.Path]::GetFullPath((Join-Path ([System.IO.Path]::GetTempPath()) "cxalias-$([System.Guid]::NewGuid().ToString('N'))"))
+        foreach ($f in 'src/a.ps1', 'src/sub/b.ps1', 'elsewhere/x.ps1', 'elsewhere/n.txt', 'far/f.ps1', 'apart/p.ps1') {
+            $file = Join-Path $script:alias $f
+            New-Item -ItemType Directory -Path (Split-Path -Parent $file) -Force | Out-Null
+            Set-Content -LiteralPath $file -Value 'function Get-It { 1 }' -Encoding utf8
+        }
+        $script:linkType = $IsWindows ? 'Junction' : 'SymbolicLink'
+        # far/back leads back to src, so the links go round.
+        foreach ($l in @('lnk', 'src'), @('src/link', 'elsewhere'), @('src/second', 'elsewhere'), @('elsewhere/tofar', 'far'), @('far/back', 'src')) {
+            New-Item -ItemType $script:linkType -Path (Join-Path $script:alias $l[0]) -Target (Join-Path $script:alias $l[1]) | Out-Null
+        }
+        function script:AliasScan {
+            param([string[]]$Path, [string[]]$Changed, $Exclude, [string]$From = '.', [switch]$Recurse)
+            Push-Location (Join-Path $script:alias $From)
+            try { return Get-PSCxScan -Path $Path -ChangedFile $Changed -Exclude $Exclude -Recurse:$Recurse }
+            finally { Pop-Location }
+        }
+        function script:ExcludeAlias {
+            param([string[]]$Pattern)
+            return [pscustomobject]@{ Base = $script:alias; Pattern = $Pattern
+                Regex = [regex[]]@($Pattern | ForEach-Object { ConvertTo-PSCxGlobRegex -Pattern $_ -PathComparison $script:PathCmp }) }
+        }
     }
 
-    It 'names every file and the way out' {
-        Get-PSCxUnreadChangeFault -File 'src/sub/a.ps1', 'src/sub/b.ps1' |
-            Should-Be ('Refusing to vouch for 2 changed PowerShell file(s) under the path(s) given that were not read: ' +
-                'src/sub/a.ps1, src/sub/b.ps1. Add -Recurse, which reads subdirectories too. ' +
-                'To leave them out on purpose, exclude them in .pscomplexity.json.')
+    AfterAll { Remove-Item $script:alias -Recurse -Force -ErrorAction SilentlyContinue }
+
+    It 'measures a file reached through a link, given by its real name, and keeps the name of the path' {
+        $scan = AliasScan './lnk' 'src/a.ps1', 'src/sub/b.ps1' -Recurse
+        @($scan.Units.File | Select-Object -Unique) | Should-BeCollection @('lnk/a.ps1', 'lnk/sub/b.ps1')
+        $scan.UnreadChange.Count | Should-Be 0
     }
 
-    It 'does not advise -Recurse to a run that used it' {
-        Get-PSCxUnreadChangeFault -File 'src/link/a.ps1' -Recurse |
-            Should-Be ('Refusing to vouch for 1 changed PowerShell file(s) under the path(s) given that were not read: ' +
-                'src/link/a.ps1. Subdirectories were read, but not through a link to a directory: give that directory ' +
-                'as a path of its own. To leave them out on purpose, exclude them in .pscomplexity.json.')
+    It 'measures a file given through a link that the path does not use' {
+        $scan = AliasScan './src' 'lnk/a.ps1'
+        @($scan.Units.File | Select-Object -Unique) | Should-BeCollection @('src/a.ps1')
+        $scan.Scope.ChangedFile | Should-BeCollection @('src/a.ps1')
+    }
+
+    It 'measures from a directory that is itself a link' {
+        $scan = AliasScan '.' 'a.ps1' -From 'lnk'
+        @($scan.Units.File | Select-Object -Unique) | Should-BeCollection @('a.ps1')
+        # Unread is still seen from there, and so is what the config excludes.
+        (AliasScan '.' 'sub/b.ps1' -From 'lnk').UnreadChange.File -join '|' | Should-Be 'sub/b.ps1'
+    }
+
+    It 'gives the hunks of a diff to a file reached through a link' {
+        Push-Location $script:alias
+        try {
+            $diff = (Get-PSCxUnifiedDiff -Text @('--- a/src/a.ps1', '+++ b/src/a.ps1', '@@ -1 +1 @@')).Files
+            $scan = Get-PSCxScan -Path './lnk' -ChangedDiff $diff
+        }
+        finally { Pop-Location }
+        @($scan.Units.Unit) | Should-BeCollection @('Get-It')
+    }
+
+    It 'lists a file behind a link inside the path, by its real name and through the link' -ForEach @(
+        @{ Recurse = $true }, @{ Recurse = $false }
+    ) {
+        $unread = (AliasScan './src' 'elsewhere/x.ps1', 'apart/p.ps1' -Recurse:$Recurse).UnreadChange
+        $unread.File -join '|' | Should-Be 'elsewhere/x.ps1 (reached as src/link/x.ps1)'
+        $unread[0].Certain | Should-BeTrue
+        (AliasScan './src' 'src/link/x.ps1' -Recurse:$Recurse).UnreadChange.File -join '|' | Should-Be 'elsewhere/x.ps1 (reached as src/link/x.ps1)'
+    }
+
+    It 'follows a link behind a link, and stops where the links go round' {
+        (AliasScan './src' 'far/f.ps1' -Recurse).UnreadChange.File -join '|' | Should-Be 'far/f.ps1 (reached as src/link/tofar/f.ps1)'
+    }
+
+    It 'lists nothing once the directory behind the link is given too' {
+        (AliasScan './src', './elsewhere' 'elsewhere/x.ps1' -Recurse).UnreadChange.Count | Should-Be 0
+    }
+
+    It 'leaves out what the config excludes, by its own name or under every name it has there' {
+        (AliasScan './src' 'elsewhere/x.ps1', 'src/sub/b.ps1' -Exclude (ExcludeAlias 'elsewhere')).UnreadChange.File -join '|' | Should-Be 'src/sub/b.ps1'
+        (AliasScan './src' 'elsewhere/x.ps1', 'src/sub/b.ps1' -Exclude (ExcludeAlias 'src/link')).UnreadChange.File -join '|' |
+            Should-Be 'elsewhere/x.ps1 (reached as src/second/x.ps1)|src/sub/b.ps1'
+        (AliasScan './src' 'elsewhere/x.ps1', 'src/sub/b.ps1' -Exclude (ExcludeAlias 'src/link', 'src/second')).UnreadChange.File -join '|' | Should-Be 'src/sub/b.ps1'
+    }
+
+    It 'lists a file on another drive or share as one it cannot be certain of' {
+        # One root here, so the answer about two of them is mocked. The names given are what is asked.
+        Mock Test-PSCxMaybeSameVolume { $Root -and $Root -eq $Other }
+        $unread = (AliasScan './src/a.ps1' 'src/a.ps1', 'apart/p.ps1').UnreadChange
+        $unread.File -join '|' | Should-Be 'apart/p.ps1'
+        $unread[0].Certain | Should-BeFalse
+        # Under a path given, it is certain, and excluded, it is nobody's concern.
+        (AliasScan './src' 'src/sub/b.ps1').UnreadChange[0].Certain | Should-BeTrue
+        (AliasScan './src' 'apart/p.ps1' -Exclude (ExcludeAlias 'apart')).UnreadChange.Count | Should-Be 0
+        (AliasScan './src' 'elsewhere/n.txt').UnreadChange.Count | Should-Be 0
     }
 }
 
-Describe 'case sensitivity, read from the file system rather than the platform (#151)' {
-    # Each CI leg can only build what its own file system allows: a pair of names differing only
-    # in case exists on Linux, never on NTFS without a flag CI cannot set. So the both-ways
-    # questions are asked with the answer passed IN, and the file-system answers are asserted
-    # against the leg's own file system. The self-mutation gate runs on Linux, which is the leg
-    # that can build a pair.
+Describe 'Get-PSCxUnreadChangeFault' {
+    BeforeAll {
+        function script:Missing { param([string[]]$File, [bool]$Certain = $true)
+            return @($File | ForEach-Object { [pscustomobject]@{ File = $_; Certain = $Certain } })
+        }
+    }
+
+    It 'is silent when every changed file was read' {
+        Get-PSCxUnreadChangeFault -Change @() | Should-BeNull
+    }
+
+    It 'names every file and the way out' {
+        Get-PSCxUnreadChangeFault -Change (Missing 'src/sub/a.ps1', 'src/sub/b.ps1') |
+            Should-Be ('Refusing to vouch for 2 changed PowerShell file(s) under the path(s) given that were not read: ' +
+                'src/sub/a.ps1, src/sub/b.ps1. Add -Recurse, which reads subdirectories too, though not through a link ' +
+                'to a directory: give that directory as a path of its own. To leave them out on purpose, exclude them in ' +
+                'a .pscomplexity.json in a folder above them, or take them out of the list of changes.')
+    }
+
+    It 'does not advise -Recurse to a run that used it' {
+        Get-PSCxUnreadChangeFault -Change (Missing 'src/link/a.ps1') -Recurse |
+            Should-Be ('Refusing to vouch for 1 changed PowerShell file(s) under the path(s) given that were not read: ' +
+                'src/link/a.ps1. Subdirectories were read, but not through a link to a directory: give that directory ' +
+                'as a path of its own. To leave them out on purpose, exclude them in a .pscomplexity.json in a folder ' +
+                'above them, or take them out of the list of changes.')
+    }
+
+    It 'says it cannot tell for a file on another drive or share, after the ones it is certain of' {
+        Get-PSCxUnreadChangeFault -Change (Missing 'C:/r/a.ps1', 'C:/r/b.ps1' $false) |
+            Should-Be ('Refusing to vouch for 2 changed PowerShell file(s) on another drive or network share than the ' +
+                'path(s) given: C:/r/a.ps1, C:/r/b.ps1. They were not read, and one folder can be reached as both, so this ' +
+                'run cannot tell whether they belong to it. Write the path(s) and the changed files from the same drive or ' +
+                'share, or take these files out of the list of changes.')
+        Get-PSCxUnreadChangeFault -Change (@(Missing 'C:/r/a.ps1' $false) + @(Missing 'src/b.ps1')) |
+            Should-BeLikeString 'Refusing to vouch for 1 changed*not read: src/b.ps1. Add*'
+    }
+}
+
+Describe 'two files whose names differ only in case (#151)' {
+    # The rest of #151, how a run compares paths at all, is in tests/Path.Tests.ps1.
     BeforeAll {
         $script:caseRoot = Join-Path $script:work "fs-$([System.Guid]::NewGuid().ToString('N'))"
         New-Item -ItemType Directory -Path $script:caseRoot -Force | Out-Null
@@ -1300,89 +1356,6 @@ Describe 'case sensitivity, read from the file system rather than the platform (
             foreach ($n in $Names) { Set-Content -LiteralPath (Join-Path $d $n) -Value "function Get-$([System.Guid]::NewGuid().ToString('N')) { 1 }" -Encoding utf8 }
             return $d
         }
-        # The temp directory's own answer on this leg: case-sensitive on Linux's ext4, not on NTFS.
-        $script:fsSensitive = [bool]$IsLinux
-    }
-
-    It 'compares exactly, or ignoring case, as asked' {
-        Get-PSCxPathComparison -CaseSensitive $true | Should-Be ([System.StringComparison]::Ordinal)
-        Get-PSCxPathComparison -CaseSensitive $false | Should-Be ([System.StringComparison]::OrdinalIgnoreCase)
-    }
-
-    It 'finds an entry only by its exact spelling' {
-        $d = NewDir @('Probe.ps1')
-        Test-PSCxExactEntry -Directory $d -Name 'Probe.ps1' | Should-BeTrue
-        Test-PSCxExactEntry -Directory $d -Name 'PROBE.PS1' | Should-BeFalse
-    }
-
-    It 'resolves a file and a directory alike' {
-        $d = NewDir @('probe.ps1')
-        Test-PSCxEntryExist -Path (Join-Path $d 'probe.ps1') | Should-BeTrue
-        Test-PSCxEntryExist -Path $d | Should-BeTrue
-        Test-PSCxEntryExist -Path (Join-Path $d 'absent') | Should-BeFalse
-    }
-
-    It 'calls a directory case-INSENSITIVE where a flipped name resolves to the same entry, on every leg' {
-        # The Windows answer, MOCKED so the Linux leg runs it too: there a flipped name never
-        # resolves unless it is an entry of its own, so this arm is otherwise unreachable where
-        # the self-mutation gate runs.
-        Mock Test-PSCxEntryExist { $true }
-        Test-PSCxCaseSensitiveDirectory -Path (NewDir @('probe.ps1')) | Should-BeFalse
-    }
-
-    It 'cannot tell from a directory with nothing in it, or nothing with a letter' {
-        Test-PSCxCaseSensitiveDirectory -Path (NewDir @()) | Should-BeNull
-        Test-PSCxCaseSensitiveDirectory -Path (NewDir @('123')) | Should-BeNull
-    }
-
-    It 'reads the file system from a lower-case name and from an upper-case one' {
-        # Both, because each takes a different arm of the flip.
-        Test-PSCxCaseSensitiveDirectory -Path (NewDir @('probe.ps1')) | Should-Be $script:fsSensitive
-        Test-PSCxCaseSensitiveDirectory -Path (NewDir @('PROBE')) | Should-Be $script:fsSensitive
-    }
-
-    It 'passes over a name with no letter to the next one' {
-        Test-PSCxCaseSensitiveDirectory -Path (NewDir @('123', 'probe.ps1')) | Should-Be $script:fsSensitive
-    }
-
-    It 'calls a directory holding both spellings case-sensitive' -Skip:(-not $IsLinux) {
-        # The flipped name RESOLVES here, which on its own reads as case-insensitive. Only the
-        # exact-entry check tells a directory holding two spellings from one holding one.
-        Test-PSCxCaseSensitiveDirectory -Path (NewDir @('Twin', 'TWIN')) | Should-BeTrue
-    }
-
-    It 'takes the run answer from the directory, and the fallback only when it cannot say' {
-        $empty = NewDir @()
-        Get-PSCxRunPathComparison -Root $empty -Fallback $true | Should-Be ([System.StringComparison]::Ordinal)
-        Get-PSCxRunPathComparison -Root $empty -Fallback $false | Should-Be ([System.StringComparison]::OrdinalIgnoreCase)
-        # The opposite fallback, so a probe that was ignored would show.
-        $expected = Get-PSCxPathComparison -CaseSensitive $script:fsSensitive
-        Get-PSCxRunPathComparison -Root (NewDir @('probe.ps1')) -Fallback (-not $script:fsSensitive) | Should-Be $expected
-    }
-
-    It 'calls two spellings one file when only one of them is an entry' {
-        $d = NewDir @('flat.ps1')
-        Test-PSCxSameEntry -Path (Join-Path $d 'flat.ps1') -Other (Join-Path $d 'flat.ps1') | Should-BeTrue
-        Test-PSCxSameEntry -Path (Join-Path $d 'flat.ps1') -Other (Join-Path $d 'FLAT.PS1') | Should-BeTrue
-    }
-
-    It 'calls them two files when a directory holds both spellings, at any depth' -Skip:(-not $IsLinux) {
-        $d = NewDir @('A.ps1', 'a.ps1')
-        Test-PSCxSameEntry -Path (Join-Path $d 'A.ps1') -Other (Join-Path $d 'a.ps1') | Should-BeFalse
-        # The difference in a DIRECTORY name, with the file names alike.
-        foreach ($sub in 'Sub', 'sub') { New-Item -ItemType Directory -Path (Join-Path $d $sub) -Force | Out-Null
-            Set-Content -LiteralPath (Join-Path (Join-Path $d $sub) 'x.ps1') -Value '1' -Encoding utf8 }
-        Test-PSCxSameEntry -Path (Join-Path (Join-Path $d 'Sub') 'x.ps1') -Other (Join-Path (Join-Path $d 'sub') 'x.ps1') |
-            Should-BeFalse
-    }
-
-    It 'calls two spellings two files when the directory holds both, on every leg' {
-        # The file system's answer MOCKED, so the Windows leg -- which cannot create the pair --
-        # still runs this arm and keeps coverage at 100% there. The Linux-only test above asks the
-        # real file system the same question.
-        Mock Test-PSCxExactEntry { $true }
-        $d = NewDir @('flat.ps1')
-        Test-PSCxSameEntry -Path (Join-Path $d 'flat.ps1') -Other (Join-Path $d 'FLAT.PS1') | Should-BeFalse
     }
 
     It 'turns a case twin into a skip naming the file it collides with, on every leg' {

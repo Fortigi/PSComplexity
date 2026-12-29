@@ -394,8 +394,7 @@ function Get-PSCxReachingOverride {
         [Parameter(Mandatory)] [string]$Root,
         [Parameter(Mandatory)] [System.StringComparison]$PathComparison
     )
-    $native = $File.Replace('/', [System.IO.Path]::DirectorySeparatorChar)
-    $full = [System.IO.Path]::IsPathRooted($native) ? $native : [System.IO.Path]::GetFullPath((Join-Path $Root $native))
+    $full = Get-PSCxFullPath -Path $File -Root $Root
     $Override | Where-Object {
         $full.Equals($_.Full, $PathComparison) -or
         $full.StartsWith($_.Full + [System.IO.Path]::DirectorySeparatorChar, $PathComparison)

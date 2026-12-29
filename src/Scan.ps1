@@ -73,122 +73,6 @@ function Get-PSCxSourceFile {
 #    script body (#241).
 $script:PSCxMetricVersion = 3
 
-function Get-PSCxWorkingRoot {
-    # Where the caller is standing, as a FILE-SYSTEM path: the root every File is made relative to.
-    #
-    # (Get-Location).Path is the PowerShell path, and on a UNC share -- or after Set-Location to a
-    # provider-qualified path -- it carries the 'Microsoft.PowerShell.Core\FileSystem::' prefix.
-    # Handed to [System.IO.Path] as a root, that turned every relative path under it into a file
-    # nobody could open (#171). One reader, so the next caller cannot pick the wrong property.
-    [OutputType([string])]
-    [CmdletBinding()]
-    param()
-    return (Get-Location).ProviderPath
-}
-
-function Get-PSCxPathComparison {
-    # How to compare two file paths: exactly, or ignoring case. Pure; the question of WHICH is
-    # answered by the file system, in Get-PSCxRunPathComparison below.
-    [OutputType([System.StringComparison])]
-    [CmdletBinding()]
-    param([Parameter(Mandatory)] [bool]$CaseSensitive)
-    if ($CaseSensitive) { return [System.StringComparison]::Ordinal }
-    return [System.StringComparison]::OrdinalIgnoreCase
-}
-
-function Test-PSCxExactEntry {
-    # Whether a directory holds an entry spelled exactly so. Not Test-Path: on a case-insensitive
-    # directory that answers yes for any casing, which is the question being asked, not the answer.
-    [OutputType([bool])]
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)] [string]$Directory,
-        [Parameter(Mandatory)] [string]$Name
-    )
-    foreach ($entry in [System.IO.Directory]::EnumerateFileSystemEntries($Directory)) {
-        if ([System.IO.Path]::GetFileName($entry) -ceq $Name) { return $true }
-    }
-    return $false
-}
-
-function Test-PSCxEntryExist {
-    # Whether a name resolves to anything, file or directory, by the file system's own lookup.
-    [OutputType([bool])]
-    [CmdletBinding()]
-    param([Parameter(Mandatory)] [string]$Path)
-    return [System.IO.File]::Exists($Path) -or [System.IO.Directory]::Exists($Path)
-}
-
-function Test-PSCxCaseSensitiveDirectory {
-    # Whether this directory tells names apart by case: $true, $false, or $null when nothing in it
-    # can answer. Asked of the FILE SYSTEM, not the platform (#151): Windows PowerShell reaching a
-    # WSL project through \\wsl.localhost is on Windows and on a case-sensitive file system, and
-    # Windows can mark any directory case-sensitive -- a clone made inside one inherits it.
-    #
-    # One existing name, looked up with its case flipped; nothing is written. Not found: the
-    # directory is case-sensitive. Found: it is not -- unless the flipped spelling is an entry of
-    # its own, which only a case-sensitive directory can hold.
-    [OutputType([bool])]
-    [CmdletBinding()]
-    param([Parameter(Mandatory)] [string]$Path)
-    foreach ($entry in [System.IO.Directory]::EnumerateFileSystemEntries($Path)) {
-        $name = [System.IO.Path]::GetFileName($entry)
-        $flipped = $name.ToUpperInvariant()
-        if ($flipped -ceq $name) { $flipped = $name.ToLowerInvariant() }
-        # A name with no cased letter in it (123.ps1) cannot be flipped; try the next one.
-        if ($flipped -ceq $name) { continue }
-        return (-not (Test-PSCxEntryExist -Path (Join-Path $Path $flipped))) -or
-            (Test-PSCxExactEntry -Directory $Path -Name $flipped)
-    }
-    return $null
-}
-
-function Get-PSCxRunPathComparison {
-    # How THIS run compares file paths: as the working directory's file system does. Every File
-    # is relative to it and every baseline, acceptance and -ChangedFile list describes it, so one
-    # answer serves the whole run and every identity in it agrees.
-    #
-    # The platform only when the directory cannot say (nothing in it has a cased letter) -- the
-    # assumption .NET makes: Linux case-sensitive, Windows and macOS not. A parameter rather than
-    # $IsLinux in the body, so both answers are testable on the one platform the self-mutation
-    # gate runs on.
-    [OutputType([System.StringComparison])]
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)] [string]$Root,
-        [bool]$Fallback = $IsLinux
-    )
-    $probed = Test-PSCxCaseSensitiveDirectory -Path $Root
-    $caseSensitive = ($null -eq $probed) ? $Fallback : $probed
-    return Get-PSCxPathComparison -CaseSensitive $caseSensitive
-}
-
-function Test-PSCxSameEntry {
-    # Whether two paths that differ only in case reach the same file. Asked of each directory on
-    # the way down, not of the run: a case-sensitive folder can sit inside a case-insensitive
-    # tree, and only that folder knows it holds two entries where the run sees one name.
-    #
-    # Different exactly where some directory holds BOTH spellings as entries of their own. A
-    # spelling that is not an entry is the other one reached by a case-insensitive lookup.
-    [OutputType([bool])]
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)] [string]$Path,
-        [Parameter(Mandatory)] [string]$Other
-    )
-    # The root (C:\, \\server\share, /) is not a directory entry, and on every file system that
-    # has letters in it, it ignores case.
-    $parent = [System.IO.Path]::GetPathRoot($Path)
-    $mine = $Path.Substring($parent.Length).Split([System.IO.Path]::DirectorySeparatorChar)
-    $theirs = $Other.Substring([System.IO.Path]::GetPathRoot($Other).Length).Split([System.IO.Path]::DirectorySeparatorChar)
-    for ($i = 0; $i -lt $mine.Count; $i++) {
-        if ($mine[$i] -cne $theirs[$i] -and (Test-PSCxExactEntry -Directory $parent -Name $mine[$i]) -and
-            (Test-PSCxExactEntry -Directory $parent -Name $theirs[$i])) { return $false }
-        $parent = Join-Path $parent $mine[$i]
-    }
-    return $true
-}
-
 function Get-PSCxCaseTwinScan {
     # A file the seen set refused: nothing when it is a file already measured, a SKIP when it is a
     # different file whose name differs only in case.
@@ -220,58 +104,13 @@ function Get-PSCxCaseTwinScan {
     }
 }
 
-function Get-PSCxRelativePath {
-    # A path two machines can agree on.
-    #
-    # Not absolute and platform-separated, or the same source measured on the two CI legs
-    # produces disjoint key sets -- C:\...\src\A.ps1 against /home/.../src/A.ps1 -- and anything
-    # comparing runs across them matches nothing while looking like it works.
-    #
-    # Separators are normalised to '/' because that is the half that does not vary: a Windows
-    # reader understands src/A.ps1, and a key containing a backslash cannot be matched by a
-    # Linux run at all.
-    #
-    # The PLATFORM separator, not a literal backslash. On Linux a backslash is an ordinary
-    # filename character, so replacing it there corrupts a legal path -- and the replacement
-    # is a no-op on the one platform where the self-mutation gate runs, which is how a
-    # hard-coded one survived every mutant while looking tested.
-    [OutputType([string])]
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)] [string]$Path,
-        [Parameter(Mandatory)] [string]$Root,
-        # Whether a path is under Root is a question about the file system's names: on a
-        # case-sensitive one /REPO is not /repo (#151).
-        [Parameter(Mandatory)] [System.StringComparison]$PathComparison
-    )
-    # A RELATIVE Path resolves against Root, not against the working directory. GetFullPath
-    # alone silently uses the CWD, so the function only gave the right answer while its one
-    # caller happened to pass an absolute path AND a Root equal to the CWD -- two conditions
-    # that both had to hold and neither of which was stated. The another project shipped the
-    # same shape and it was a live hole there, because a config may name a file by full path.
-    $full = [System.IO.Path]::IsPathRooted($Path) ?
-        [System.IO.Path]::GetFullPath($Path) :
-        [System.IO.Path]::GetFullPath((Join-Path $Root $Path))
-    $rootFull = [System.IO.Path]::GetFullPath($Root)
-    if (-not $rootFull.EndsWith([System.IO.Path]::DirectorySeparatorChar)) {
-        $rootFull += [System.IO.Path]::DirectorySeparatorChar
-    }
-    # Outside the root, keep the full path. A ../../ chain says less than the absolute path
-    # does and is no more portable, so pretending would only hide where the file came from.
-    if (-not $full.StartsWith($rootFull, $PathComparison)) {
-        return $full.Replace([System.IO.Path]::DirectorySeparatorChar, '/')
-    }
-    return $full.Substring($rootFull.Length).Replace([System.IO.Path]::DirectorySeparatorChar, '/')
-}
-
 function Get-PSCxChangedSet {
     # The caller's changed-file list, normalised into a set the scan can compare against.
     #
     # Both sides have to be spelled the same way or the filter matches nothing and the run reports
-    # a confident pass over zero units. A list comes from git as repo-relative with forward
-    # slashes; a File on a record comes from Get-PSCxRelativePath. Putting both through the same
-    # function is what makes 'src/A.ps1', './src/A.ps1', 'src\A.ps1' and an absolute path the same
-    # entry.
+    # a confident pass over zero units. An entry is read as its writer meant it and then named by its
+    # REAL path, as the walk asks for a file: 'src/A.ps1', './src/A.ps1', 'src\A.ps1', an absolute
+    # path and a path through a link are one entry.
     #
     # Compared as the run's file system compares names: where it is case-sensitive 'src/a.ps1' is
     # not 'src/A.ps1', and a list naming one must not select the other (#151).
@@ -287,9 +126,10 @@ function Get-PSCxChangedSet {
         [Parameter(Mandatory)] [System.StringComparison]$PathComparison
     )
     $set = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::FromComparison($PathComparison))
+    $known = [System.Collections.Generic.Dictionary[string, string]]::new()
     foreach ($f in $ChangedFile) {
         if ([string]::IsNullOrWhiteSpace($f)) { continue }
-        [void]$set.Add((Get-PSCxRelativePath -Path (ConvertFrom-PSCxGitPath -Path $f.Trim()) -Root $Root -PathComparison $PathComparison))
+        [void]$set.Add((Get-PSCxFileKey -Path (Resolve-PSCxWrittenPath -Path $f -Root $Root) -Root $Root -PathComparison $PathComparison -Known $known))
     }
     # -NoEnumerate, because a HashSet is enumerable and PowerShell unrolls it on the way out: an
     # empty one becomes $null and a one-element one becomes the STRING it holds -- both of which
@@ -299,8 +139,7 @@ function Get-PSCxChangedSet {
 }
 
 function Get-PSCxChangedLine {
-    # -ChangedDiff's hunks keyed by File as a record spells it, so the walk can look a file up the
-    # way the changed set does. Two spellings of one file in a diff -- which git does not write --
+    # -ChangedDiff's hunks keyed as the changed set is, so the walk can look a file up the same way. Two spellings of one file in a diff -- which git does not write --
     # pool their hunks rather than one hiding the other.
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseLiteralInitializerForHashtable', '',
         Justification = 'The literal @{} ignores case; the run path comparison decides instead (#151).')]
@@ -312,10 +151,11 @@ function Get-PSCxChangedLine {
         [Parameter(Mandatory)] [System.StringComparison]$PathComparison
     )
     $lines = [hashtable]::new([System.StringComparer]::FromComparison($PathComparison))
+    $known = [System.Collections.Generic.Dictionary[string, string]]::new()
     foreach ($file in $Diff.Keys) {
-        $relative = Get-PSCxRelativePath -Path $file -Root $Root -PathComparison $PathComparison
-        if (-not $lines.ContainsKey($relative)) { $lines[$relative] = [System.Collections.Generic.List[object]]::new() }
-        $lines[$relative].AddRange([object[]]@($Diff[$file]))
+        $key = Get-PSCxFileKey -Path (Resolve-PSCxWrittenPath -Path $file -Root $Root) -Root $Root -PathComparison $PathComparison -Known $known
+        if (-not $lines.ContainsKey($key)) { $lines[$key] = [System.Collections.Generic.List[object]]::new() }
+        $lines[$key].AddRange([object[]]@($Diff[$file]))
     }
     return $lines
 }
@@ -409,10 +249,34 @@ function Get-PSCxPathDirectory {
     }
 }
 
+function Get-PSCxReachableDirectory {
+    # The given directories and every directory a link below them leads to, each as Named, the path that
+    # reaches it, and Real, where it is. The walk does not follow a link inside a directory, so a file
+    # behind one lies under the given path without ever being read.
+    [OutputType([pscustomobject])]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [string[]]$Directory,
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [System.Collections.Generic.Dictionary[string, string]]$Known
+    )
+    $queue = [System.Collections.Generic.List[string]]::new($Directory)
+    $walked = [System.Collections.Generic.HashSet[string]]::new()
+    for ($i = 0; $i -lt $queue.Count; $i++) {
+        $real = Get-PSCxRealPath -Path $queue[$i] -Known $Known
+        [pscustomobject]@{ Named = $queue[$i]; Real = $real }
+        # Named again but walked once: a link to a directory above itself would otherwise never end.
+        if (-not $walked.Add($real)) { continue }
+        foreach ($link in (Get-ChildItem -LiteralPath $queue[$i] -Recurse -Force -Attributes 'Directory+ReparsePoint')) {
+            $queue.Add($link.FullName)
+        }
+    }
+}
+
 function Get-PSCxUnreadChange {
-    # The changed PowerShell files that lie under a given path and that the walk never reached, as a
-    # record names a File. Without -Recurse only a directory's own files are read, so a change one
-    # folder down is in the list, under the path, and unmeasured.
+    # The changed PowerShell files the walk never reached although it should have, or may have, each as
+    # File and Certain. Certain: the file lies under a given path. Without -Recurse only a directory's
+    # own files are read, and a link inside one is never followed. Not certain: the file is on another
+    # drive or network share than a given path, and the two can be one place.
     #
     # Per FILE, not by unit count: a run that read one changed file and missed another measures
     # plenty. A file outside every given path is not listed -- the caller chose what to gate -- and
@@ -420,7 +284,7 @@ function Get-PSCxUnreadChange {
     #
     # Reached is asked in the form the walk matches the changed set in, so a file that was measured is
     # never listed, however the caller spelled it.
-    [OutputType([string])]
+    [OutputType([pscustomobject])]
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)] [string[]]$Path,
@@ -431,19 +295,71 @@ function Get-PSCxUnreadChange {
         [Parameter(Mandatory)] [System.StringComparison]$PathComparison,
         $Exclude
     )
+    $known = [System.Collections.Generic.Dictionary[string, string]]::new()
     $reached = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::FromComparison($PathComparison))
-    foreach ($s in $Seen) { [void]$reached.Add((Get-PSCxRelativePath -Path $s -Root $Root -PathComparison $PathComparison)) }
-    $directory = @(Get-PSCxPathDirectory -Path $Path)
-    foreach ($file in $ChangedSet) {
-        if ($reached.Contains($file) -or [System.IO.Path]::GetExtension($file) -notin '.ps1', '.psm1') { continue }
-        $full = [System.IO.Path]::GetFullPath($file, $Root)
-        # Relative to a directory it is under, and still a full path for one it is not.
-        $under = @($directory | Where-Object {
-                -not [System.IO.Path]::IsPathRooted((Get-PSCxRelativePath -Path $full -Root $_ -PathComparison $PathComparison)) })
-        if ($under.Count -eq 0) { continue }
+    foreach ($s in $Seen) { [void]$reached.Add((Get-PSCxFileKey -Path $s -Root $Root -PathComparison $PathComparison -Known $known)) }
+    $missed = @($ChangedSet | Where-Object { -not $reached.Contains($_) -and [System.IO.Path]::GetExtension($_) -in '.ps1', '.psm1' })
+    # Before looking for links, which walks the given directories again.
+    if ($missed.Count -eq 0) { return }
+    $place = @(Get-PSCxReachableDirectory -Directory @(Get-PSCxPathDirectory -Path $Path) -Known $known)
+    $volume = @(@($place.Real) + @($Seen | ForEach-Object { Get-PSCxRealPath -Path $_ -Known $known }) |
+            ForEach-Object { [System.IO.Path]::GetPathRoot($_) } | Select-Object -Unique)
+    $selection = @{ Root = $Root; PathComparison = $PathComparison; Exclude = $Exclude
         # A list of its own: Scope.Excluded names only files the run would otherwise have measured.
-        if (Test-PSCxSelectedFile -File $full -Root $Root -PathComparison $PathComparison -Exclude $Exclude `
-                -Excluded ([System.Collections.Generic.List[string]]::new())) { $file }
+        Excluded = [System.Collections.Generic.List[string]]::new() }
+    # The set names files relative to the real root, so this is where they really are.
+    $realRoot = Get-PSCxRealPath -Path $Root -Known $known
+    foreach ($file in $missed) {
+        if (Test-PSCxSelectedFile -File (Get-PSCxWrittenFull -Path $file -Root $Root) @selection) {
+            Get-PSCxMissedChange -File $file -Real (Get-PSCxWrittenFull -Path $file -Root $realRoot) `
+                -Place $place -Volume $volume -Selection $selection
+        }
+    }
+}
+
+function Get-PSCxMissedChange {
+    # What one unreached change means for the run: a record as Get-PSCxUnreadChange gives it, or nothing
+    # for a file that is not the run's concern.
+    [OutputType([pscustomobject])]
+    [CmdletBinding()]
+    param(
+        # As the changed set names it.
+        [Parameter(Mandatory)] [string]$File,
+        [Parameter(Mandatory)] [string]$Real,
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [object[]]$Place,
+        # The drives and shares the run read from.
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [AllowEmptyString()] [string[]]$Volume,
+        # What Test-PSCxSelectedFile needs besides the file.
+        [Parameter(Mandatory)] [hashtable]$Selection
+    )
+    $named = @(Get-PSCxNameUnder -File $Real -Place $Place -PathComparison $Selection.PathComparison)
+    if ($named.Count -eq 0) {
+        $own = [System.IO.Path]::GetPathRoot($Real)
+        $unsure = @($Volume | Where-Object { Test-PSCxMaybeSameVolume -Root $_ -Other $own })
+        if ($unsure.Count -gt 0) { [pscustomobject]@{ File = $File; Certain = $false } }
+        return
+    }
+    # Excluded under every name it has there is excluded.
+    $read = @($named | Where-Object { Test-PSCxSelectedFile -File $_ @Selection })
+    if ($read.Count -eq 0) { return }
+    $through = Get-PSCxRelativePath -Path $read[0] -Root $Selection.Root -PathComparison $Selection.PathComparison
+    return [pscustomobject]@{ File = $through -eq $File ? $File : "$File (reached as $through)"; Certain = $true }
+}
+
+function Get-PSCxNameUnder {
+    # Every name a file has under the given places: the place as named, and the path below it.
+    [OutputType([string])]
+    [CmdletBinding()]
+    param(
+        # Its real path.
+        [Parameter(Mandatory)] [string]$File,
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [object[]]$Place,
+        [Parameter(Mandatory)] [System.StringComparison]$PathComparison
+    )
+    foreach ($p in $Place) {
+        # Relative to a directory it is under, and still a full path for one it is not.
+        $below = Get-PSCxRelativePath -Path $File -Root $p.Real -PathComparison $PathComparison
+        if (-not [System.IO.Path]::IsPathRooted($below)) { Get-PSCxWrittenFull -Path $below -Root $p.Named }
     }
 }
 
@@ -452,15 +368,24 @@ function Get-PSCxUnreadChangeFault {
     [OutputType([string])]
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)] [AllowEmptyCollection()] [string[]]$File,
+        # Get-PSCxUnreadChange's answer.
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [object[]]$Change,
         [switch]$Recurse
     )
-    if ($File.Count -eq 0) { return $null }
-    $fix = $Recurse ?
-        'Subdirectories were read, but not through a link to a directory: give that directory as a path of its own.' :
-        'Add -Recurse, which reads subdirectories too.'
-    return ("Refusing to vouch for $($File.Count) changed PowerShell file(s) under the path(s) given that were " +
-        "not read: $($File -join ', '). $fix To leave them out on purpose, exclude them in .pscomplexity.json.")
+    $unread = @($Change | Where-Object { $_.Certain })
+    if ($unread.Count -gt 0) {
+        $fix = $Recurse ?
+            'Subdirectories were read, but not through a link to a directory: give that directory as a path of its own.' :
+            'Add -Recurse, which reads subdirectories too, though not through a link to a directory: give that directory as a path of its own.'
+        return ("Refusing to vouch for $($unread.Count) changed PowerShell file(s) under the path(s) given that were " +
+            "not read: $($unread.File -join ', '). $fix To leave them out on purpose, exclude them in a " +
+            '.pscomplexity.json in a folder above them, or take them out of the list of changes.')
+    }
+    if ($Change.Count -eq 0) { return $null }
+    return ("Refusing to vouch for $($Change.Count) changed PowerShell file(s) on another drive or network share than " +
+        "the path(s) given: $($Change.File -join ', '). They were not read, and one folder can be reached as both, so " +
+        'this run cannot tell whether they belong to it. Write the path(s) and the changed files from the same drive or ' +
+        'share, or take these files out of the list of changes.')
 }
 
 function Get-PSCxEmptyScanFault {
@@ -542,7 +467,7 @@ function Get-PSCxScanFault {
     if ($empty) { return $empty }
     $unmatched = Get-PSCxUnmatchedPathFault -Unmatched @($Scan.Unmatched)
     if ($unmatched) { return $unmatched }
-    return Get-PSCxUnreadChangeFault -File @($Scan.UnreadChange) -Recurse:$Recurse
+    return Get-PSCxUnreadChangeFault -Change @($Scan.UnreadChange) -Recurse:$Recurse
 }
 
 function Assert-PSCxChangedFile {
@@ -571,8 +496,7 @@ function Assert-PSCxChangedFile {
         # function exists to make into a message about parameter binding.
         [Parameter(Mandatory)] [AllowEmptyCollection()] [AllowNull()] [AllowEmptyString()] [string[]]$ChangedFile
     )
-    $listed = @($ChangedFile | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
-            ForEach-Object { ConvertFrom-PSCxGitPath -Path $_.Trim() })
+    $listed = @($ChangedFile | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
     if ($listed.Count -eq 0) {
         throw ('-ChangedFile was given no files. An empty list would restrict the run to nothing and ' +
             'report a pass over zero units, which is the failure this module exists to find -- and it ' +
@@ -594,11 +518,14 @@ function Get-PSCxMissingChangeFault {
         [Parameter(Mandatory)] [AllowEmptyCollection()] [string[]]$File,
         [Parameter(Mandatory)] [string]$Parameter
     )
-    $missing = @($File | Where-Object {
-            [System.IO.Path]::GetExtension($_) -in '.ps1', '.psm1' -and -not (Test-Path -LiteralPath $_ -PathType Leaf) })
+    $root = Get-PSCxWorkingRoot
+    $missing = @($File | ForEach-Object { Resolve-PSCxWrittenPath -Path $_ -Root $root } | Where-Object {
+            [System.IO.Path]::GetExtension($_) -in '.ps1', '.psm1' -and -not [System.IO.File]::Exists($_) })
     if ($missing.Count -eq 0) { return }
+    # Named as a record would name them, from the reading that was looked for.
+    $named = $missing | ForEach-Object { Get-PSCxRelativePath -Path $_ -Root $root -PathComparison Ordinal }
     return ("$Parameter names $($missing.Count) PowerShell file(s) that do not exist from " +
-        "'$(Get-PSCxWorkingRoot)': " + ($missing -join ', ') + '. The list is resolved against the ' +
+        "'$root': " + ($named -join ', ') + '. The list is resolved against the ' +
         'current directory, and git prints paths relative to the repository root -- run from the ' +
         'root.')
 }
@@ -891,12 +818,14 @@ function Test-PSCxSelectedFile {
         [Parameter(Mandatory)] [string]$Root,
         [Parameter(Mandatory)] [System.StringComparison]$PathComparison,
         [System.Collections.Generic.HashSet[string]]$ChangedSet,
+        # The walk's real paths so far (Get-PSCxRealPath). Only a changed set asks for them.
+        [System.Collections.Generic.Dictionary[string, string]]$Known = [System.Collections.Generic.Dictionary[string, string]]::new(),
         # The resolved config's Exclude -- Base, Pattern, Regex -- or $null for none.
         $Exclude,
         [System.Collections.Generic.List[string]]$Excluded
     )
-    $relative = Get-PSCxRelativePath -Path $File -Root $Root -PathComparison $PathComparison
-    if ($null -ne $ChangedSet -and -not $ChangedSet.Contains($relative)) { return $false }
+    if ($null -ne $ChangedSet -and -not $ChangedSet.Contains(
+            (Get-PSCxFileKey -Path $File -Root $Root -PathComparison $PathComparison -Known $Known))) { return $false }
     if ($null -eq $Exclude) { return $true }
     # Matched relative to the CONFIG's directory, which is what its patterns are written against. A
     # file outside that directory comes back as a full path, and is never excluded: `**` would
@@ -905,7 +834,7 @@ function Test-PSCxSelectedFile {
     if ([System.IO.Path]::IsPathRooted($underConfig)) { return $true }
     foreach ($regex in $Exclude.Regex) {
         if ($regex.IsMatch($underConfig)) {
-            $Excluded.Add($relative)
+            $Excluded.Add((Get-PSCxRelativePath -Path $File -Root $Root -PathComparison $PathComparison))
             return $false
         }
     }
@@ -949,6 +878,7 @@ function Get-PSCxPathScan {
         [switch]$Detailed
     )
     $root = Get-PSCxWorkingRoot
+    $known = [System.Collections.Generic.Dictionary[string, string]]::new()
     foreach ($p in $Path) {
         $files = Get-PSCxSourceFile -Path $p -Recurse:$Recurse
         # Recorded BEFORE the changed-file filter, because "this path is not there" and "nothing in
@@ -969,7 +899,7 @@ function Get-PSCxPathScan {
             # only to throw most of them away. The verdict is identical either way; the cost is
             # not, and cost is most of why anyone asks for a diff-scoped run.
             if (-not (Test-PSCxSelectedFile -File $file -Root $root -PathComparison $PathComparison `
-                        -ChangedSet $ChangedSet -Exclude $Exclude -Excluded $Excluded)) { continue }
+                        -ChangedSet $ChangedSet -Known $known -Exclude $Exclude -Excluded $Excluded)) { continue }
             # BEFORE the parse, not after. A line written afterwards names files that are
             # already done, so a scan stuck on one file looks exactly like a scan that has
             # finished -- which is the whole complaint. Named here, the last line printed IS
@@ -980,7 +910,7 @@ function Get-PSCxPathScan {
             # the parse errors with it.
             Write-Verbose "Measuring $file"
             $hunk = $null
-            if ($null -ne $ChangedLine) { $hunk = $ChangedLine[(Get-PSCxRelativePath -Path $file -Root $root -PathComparison $PathComparison)] }
+            if ($null -ne $ChangedLine) { $hunk = $ChangedLine[(Get-PSCxFileKey -Path $file -Root $root -PathComparison $PathComparison -Known $known)] }
             Get-PSCxFileScan -File $file -PathComparison $PathComparison -Hunk $hunk -Detailed:$Detailed
         }
     }
@@ -1056,7 +986,7 @@ function Get-PSCxScan {
     if ($null -ne $changedSet) {
         $changed = [string[]]@($changedSet | Sort-Object)
         $unread = @(Get-PSCxUnreadChange -Path $Path -ChangedSet $changedSet -Seen $seen -Root $root `
-                -PathComparison $pathComparison -Exclude $Exclude | Sort-Object)
+                -PathComparison $pathComparison -Exclude $Exclude | Sort-Object File)
     }
     # Sorted by file for the report, each file's hunks as the diff gave them.
     $lineScope = $null
@@ -1075,7 +1005,7 @@ function Get-PSCxScan {
         # found and not measured and a path never found at all are answered by different fixes,
         # and an aggregate that cannot say which it hit is the shape this project distrusts.
         Unmatched     = @($unmatched)
-        # Changed PowerShell files under a given path that the walk did not reach. Empty for a
+        # Changed PowerShell files the walk should have reached, or may have. Empty for a
         # whole-tree run, which has no list to hold against what was read.
         UnreadChange  = $unread
         Scope         = [pscustomobject]@{

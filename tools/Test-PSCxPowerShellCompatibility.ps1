@@ -107,6 +107,9 @@ function Get-Shape {
 }
 '@
 
+    # A junction on Windows: a symbolic link needs rights a developer's account may not have.
+    New-Item -ItemType $(if ($IsWindows) { 'Junction' } else { 'SymbolicLink' }) -Path (Join-Path $Root 'lnk') -Target $src | Out-Null
+
     return $src
 }
 
@@ -201,7 +204,15 @@ if ($Child) {
         Write-Output "GATE WRONG on PowerShell $($PSVersionTable.PSVersion): generous=$generous tight=$tight (want True/False)."
         exit 1
     }
-    Write-Output "  PowerShell $($PSVersionTable.PSVersion): scores identical, gate passes and fails correctly."
+    # A change named by its real path, gated through a link: how a link's target is read differs per
+    # PowerShell version. An unread target measures nothing, and nothing measured is a pass.
+    $changed = Join-Path $FixtureRoot 'Deep.ps1'
+    $linked = Test-PSComplexity -Path (Join-Path (Split-Path -Parent $FixtureRoot) 'lnk') -MaxCyclomatic 2 -MaxCognitive 2 -ChangedFile $changed -WarningAction SilentlyContinue
+    if ($linked -ne $false) {
+        Write-Output "GATE WRONG on PowerShell $($PSVersionTable.PSVersion): a change behind a link was not measured."
+        exit 1
+    }
+    Write-Output "  PowerShell $($PSVersionTable.PSVersion): scores identical, gate passes and fails correctly, also through a link."
     exit 0
 }
 

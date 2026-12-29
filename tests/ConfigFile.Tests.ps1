@@ -54,23 +54,6 @@ Describe 'where discovery starts' {
     }
 }
 
-Describe 'the repository root' {
-
-    It 'is the nearest directory holding .git, as a directory or as a file' {
-        foreach ($repo in (NewRepo), (NewRepo -GitFile)) {
-            $deep = Join-Path $repo 'a/b'
-            New-Item -ItemType Directory -Path $deep -Force | Out-Null
-            Get-PSCxRepositoryRoot -Directory $deep | Should-Be $repo
-            Get-PSCxRepositoryRoot -Directory $repo | Should-Be $repo
-        }
-    }
-
-    It 'is nothing outside a repository, and for no directory at all' {
-        Get-PSCxRepositoryRoot -Directory (NewDir 'norepo/x') | Should-BeNull
-        Get-PSCxRepositoryRoot -Directory '' | Should-BeNull
-    }
-}
-
 Describe 'finding the config for one path' {
 
     It 'finds the config at the repository root from deep inside it' {

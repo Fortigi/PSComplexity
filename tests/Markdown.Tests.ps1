@@ -233,6 +233,31 @@ Describe 'the previous report a run compares with' {
         (Read-PSCxCompareBase -Bound @{ MarkdownPath = 'x.md'; CompareTo = $script:base } -MetricVersion 3).metricVersion | Should-Be 3
     }
 
+    It 'names its files as this run does, from a directory below the one it was written in (#231)' {
+        $repo = Join-Path $script:work 'cmp'
+        New-Item -ItemType Directory -Path (Join-Path $repo '.git'), (Join-Path $repo 'src') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $repo 'src/A.ps1') -Value '1'
+        $report = Join-Path $script:work 'cmp.json'
+        Set-Content -LiteralPath $report -Value '{"generatedFrom":"PSComplexity","metricVersion":3,"units":[{"file":"src/A.ps1","unit":"Get-A"}]}' -Encoding utf8
+        $bound = @{ MarkdownPath = 'x.md'; CompareTo = $report }
+        foreach ($case in @('.', 'src/A.ps1'), @('src', 'A.ps1')) {
+            Push-Location (Join-Path $repo $case[0])
+            try { $document = Read-PSCxCompareBase -Bound $bound -MetricVersion 3 -WarningVariable warned }
+            finally { Pop-Location }
+            $document.units[0].file | Should-Be $case[1]
+            @($warned).Count | Should-Be 0
+        }
+        # From where none of its files is, every unit would be called new without a word.
+        Push-Location $script:work
+        try { $document = Read-PSCxCompareBase -Bound $bound -MetricVersion 3 -WarningVariable warned 3>$null }
+        finally { Pop-Location }
+        $document.units[0].file | Should-Be 'src/A.ps1'
+        [string]$warned | Should-BeLikeString "None of the files in $report is there, seen from '$script:work' or a directory above it in the repository, so every unit counts as new.*"
+        # A report of nothing has nothing to miss.
+        [void](Read-PSCxCompareBase -Bound @{ MarkdownPath = 'x.md'; CompareTo = $script:base } -MetricVersion 3 -WarningVariable warned)
+        @($warned).Count | Should-Be 0
+    }
+
     It 'refuses one from another metric version, naming the file' {
         { Read-PSCxCompareBase -Bound @{ MarkdownPath = 'x.md'; CompareTo = $script:old } -MetricVersion 3 } |
             Should-Throw -ExceptionMessage "Cannot compare with $($script:old) : it was measured with metric version 1*."

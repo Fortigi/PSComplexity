@@ -12,6 +12,25 @@
 # module state. A $script: variable is read only by the file that writes it, and reaching across
 # would also make the dependency circular: the gate calls in here, so here cannot call back.
 
+function Resolve-PSCxBaselineEntry {
+    # The baseline's entries named as this run's records are, in place, and the directory they were
+    # written against -- nothing when no file they name is there.
+    #
+    # An entry's file is relative to the directory the gate ran in when the baseline was written. The
+    # baseline can say that nowhere, so it is looked for: here first, then beside the baseline and up.
+    [OutputType([string])]
+    [CmdletBinding()]
+    param(
+        # The document, or $null for a baseline not written yet.
+        [Parameter(Mandatory)] [AllowNull()] $Document,
+        [Parameter(Mandatory)] [string]$Path,
+        [Parameter(Mandatory)] [System.StringComparison]$PathComparison
+    )
+    $root = Get-PSCxWorkingRoot
+    $start = Split-Path -Parent (Get-PSCxFullPath -Path $Path -Root $root)
+    return Resolve-PSCxEntryFile -Entry @($Document.units) -Start $start -Root $root -PathComparison $PathComparison
+}
+
 function Get-PSCxBaselineState {
     # The recorded scores to hold units to, having refused every way the file could fail to
     # describe this run. An empty map when no baseline was asked for, which is what makes every
@@ -41,6 +60,7 @@ function Get-PSCxBaselineState {
         -MetricVersion $MetricVersion -SchemaVersion (Get-PSCxBaselineSchemaVersion)
     if ($documentFault) { throw "Cannot use the baseline $Path : $documentFault." }
 
+    $base = Resolve-PSCxBaselineEntry -Document $document -Path $Path -PathComparison $PathComparison
     $entries = @(Select-PSCxScopedEntry -Entry @($document.units) -Unit $Unit -Filtered $Filtered -PathComparison $PathComparison)
     # Thrown, not returned as a failing gate. A baseline entry that no longer describes the run
     # is a fault in the policy rather than a complaint about the code, and reporting it as a
@@ -48,8 +68,12 @@ function Get-PSCxBaselineState {
     $faults = @($entries | Get-PSCxBaselineFault -Unit $Unit -Accept $Accept `
             -MaxCyclomatic $MaxCyclomatic -MaxCognitive $MaxCognitive -PathComparison $PathComparison -FileCeiling $FileCeiling)
     if ($faults.Count -gt 0) {
-        throw ("The baseline $Path does not describe this run: " + ($faults -join '; ') +
-            '. A ratchet that has stopped matching is a suppression list, so it fails here rather than ageing quietly.')
+        # No file of the baseline is there: the run is most likely in the wrong directory, and nobody
+        # should go looking for a renamed function.
+        $hint = $base ? '' : ("None of the files it names is there, seen from '$(Get-PSCxWorkingRoot)' or from the " +
+            "baseline's own directory up. They are relative to the directory the gate ran in when it was written, so run it there. ")
+        throw ("The baseline $Path does not describe this run: " + ($faults -join '; ') + '. ' + $hint +
+            'A ratchet that has stopped matching is a suppression list, so it fails here rather than ageing quietly.')
     }
     return Get-PSCxBaselineMap -Entry $entries -PathComparison $PathComparison
 }
@@ -89,6 +113,8 @@ function Write-PSCxBaselineFile {
     # the fix, and the diff is where it gets reviewed.
     $comparable = $null -ne $existing -and -not (Get-PSCxBaselineDocumentFault -Document $existing `
             -MetricVersion $MetricVersion -SchemaVersion (Get-PSCxBaselineSchemaVersion))
+    $root = Get-PSCxWorkingRoot
+    $base = Resolve-PSCxBaselineEntry -Document $existing -Path $Path -PathComparison $PathComparison
     if ($comparable) {
         $map = Get-PSCxBaselineMap -Entry @($existing.units) -PathComparison $PathComparison
         $added = @(Get-PSCxBaselineAddition -Unit $Unit -Accept $Accept -MaxCyclomatic $MaxCyclomatic `
@@ -102,8 +128,15 @@ function Write-PSCxBaselineFile {
             Write-Warning "Recording $($a.File) $($a.Unit) at cyclomatic $($a.Cyclomatic), cognitive $($a.Cognitive): new to the baseline."
         }
     }
-    Save-PSCxDocument -Path $Path -Document (Get-PSCxBaselineDocument -Unit $Unit -Accept $Accept `
-            -MaxCyclomatic $MaxCyclomatic -MaxCognitive $MaxCognitive `
-            -MetricVersion $MetricVersion -SchemaVersion (Get-PSCxBaselineSchemaVersion) `
-            -GeneratedAt (Get-Date) -PathComparison $PathComparison -FileCeiling $FileCeiling)
+    $document = Get-PSCxBaselineDocument -Unit $Unit -Accept $Accept `
+        -MaxCyclomatic $MaxCyclomatic -MaxCognitive $MaxCognitive `
+        -MetricVersion $MetricVersion -SchemaVersion (Get-PSCxBaselineSchemaVersion) `
+        -GeneratedAt (Get-Date) -PathComparison $PathComparison -FileCeiling $FileCeiling
+    # Written against the directory the file already uses, so an update from another directory changes
+    # scores and not every name in it. Sorted again, because the names are what it is sorted by.
+    foreach ($u in $document.units) {
+        $u.file = Get-PSCxRelativePath -Path (Get-PSCxFullPath -Path $u.file -Root $root) -Root ($base ? $base : $root) -PathComparison $PathComparison
+    }
+    $document.units = @($document.units | Sort-Object file, unit)
+    Save-PSCxDocument -Path $Path -Document $document
 }

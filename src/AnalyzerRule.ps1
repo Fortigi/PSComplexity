@@ -85,6 +85,7 @@ function Get-PSCxRuleBaseline {
     $document = Read-PSCxDocument -Path $Path
     if (Get-PSCxBaselineDocumentFault -Document $document -MetricVersion (Get-PSCxMetricVersion) `
             -SchemaVersion (Get-PSCxBaselineSchemaVersion)) { return @{} }
+    [void](Resolve-PSCxBaselineEntry -Document $document -Path $Path -PathComparison $PathComparison)
     return Get-PSCxBaselineMap -Entry @($document.units) -PathComparison $PathComparison
 }
 

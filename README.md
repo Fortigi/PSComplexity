@@ -143,6 +143,11 @@ A case-sensitive folder *inside* a case-insensitive project is the one case the 
 files there differing only in case would be one entry in any baseline. Neither is dropped -- the
 second is reported as skipped, naming the first, and the gate refuses the run until one is renamed.
 
+**A file name you pass in may be written in any usual way.** In `-ChangedFile`, `-Accept` and a baseline,
+`src/a.ps1`, `./src/a.ps1`, `src\a.ps1` and the full path are one file, on Windows and on Linux. A name
+is first taken exactly as written, and only when that file is not there read as one with spaces around
+it, with git's quotes and escapes, or with quotes of your own.
+
 `MetricVersion` increments whenever a score can change for source that did not -- a narrower
 rule than the module version, so a bug fix that only affects messages, or a new field on this
 record, leaves it alone. Before it existed it had happened twice: 0.3.0 taught the metric
@@ -286,8 +291,8 @@ Three properties worth relying on:
   unit keeps its record and its number -- a report or a baseline built on the same records still
   sees it. Hiding it would take the argument away along with the number it is about.
 
-`File` must match the record's `File` exactly: relative to the working directory with forward
-slashes, or the full path for a file outside it.
+`File` is relative to the working directory, or a full path. `./src/a.ps1` and `src\a.ps1` mean the same
+file as `src/a.ps1`.
 
 **The argument can also sit in the code**, directly above the unit it excuses:
 
@@ -395,6 +400,12 @@ the run:
 
 The third row is the ratchet tightening, and it is deliberately a failure rather than a shrug: a
 baseline that keeps a number the code no longer needs has quietly stopped being a baseline.
+
+**A baseline works from any directory in the repository.** Its files are named relative to the directory
+the gate ran in when it was written. When none of them is there from where the gate runs now, the gate
+looks from the baseline's own directory upward, to the repository root. So a baseline written from the
+root holds when you run from `src`, and a package in a subfolder can keep its own. `-UpdateBaseline` keeps
+the names as they are in the file. If no file it names is found at all, the refusal says so.
 
 **The key is `file` and `unit`, never a line.** A line number moves whenever anything above it is
 edited, and the entry then goes stale although the unit did not change.
@@ -531,8 +542,16 @@ README changes no answer.
 **So is a changed PowerShell file under your path that was not read.** Without `-Recurse` only the
 files directly in a directory are read, so a change in `src/sub` was never measured by a gate on
 `./src`, and passed. Add `-Recurse`. A changed file outside the paths you gate is still left out, and so
-is one your config excludes. To gate only the top folder on purpose, exclude the subdirectories in
-`.pscomplexity.json`.
+is one your config excludes. To gate only the top folder on purpose, exclude the subdirectories in a
+`.pscomplexity.json` in a folder above them.
+
+Links count too. A changed file is matched by where it really is, so `-Path ./lnk` measures a change in the
+directory `lnk` points to. `-Recurse` does not follow a link *inside* your path: a change behind one is
+refused, and the fix is to give that directory as a path of its own.
+
+**So is a changed PowerShell file on another drive or network share than your path.** `C:\repo` and
+`\\localhost\C$\repo` can be one folder, and nothing in the names says so. Write both the same way. Two
+drives of a different size are known to be different places.
 
 **A filtered run says so.** The gate prints nothing when it passes, so a diff-scoped pass and a
 whole-tree pass would otherwise look identical:

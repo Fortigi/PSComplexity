@@ -230,6 +230,78 @@ Describe 'Write-PSCxBaselineFile' {
     }
 }
 
+Describe 'a baseline used from another directory, or spelt another way (#231)' {
+    BeforeAll {
+        $script:blRepo = [System.IO.Path]::GetFullPath((Join-Path $script:blWork 'repo'))
+        New-Item -ItemType Directory -Path (Join-Path $script:blRepo '.git'), (Join-Path $script:blRepo 'src'), (Join-Path $script:blRepo 'ci') -Force | Out-Null
+        foreach ($f in 'src/A.ps1', 'src/B.ps1', 'z.ps1') { Set-Content -LiteralPath (Join-Path $script:blRepo $f) -Value '1' }
+        $script:gateArgs = @{ PathComparison = $script:PathCmp; Accept = @(); MaxCyclomatic = 15; MaxCognitive = 15; MetricVersion = 1 }
+        function script:RepoBaseline {
+            param($Units, [int]$Metric = 1)
+            $p = Join-Path $script:blRepo "ci/bl-$([System.Guid]::NewGuid().ToString('N')).json"
+            Move-Item -LiteralPath (Baseline -Units $Units -Metric $Metric) -Destination $p
+            return $p
+        }
+        function script:InRepo { param([string]$Directory, [scriptblock]$Do)
+            Push-Location (Join-Path $script:blRepo $Directory)
+            try { & $Do } finally { Pop-Location }
+        }
+        function script:FilesIn { param([string]$Path) return (Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json).units.file -join '|' }
+    }
+
+    It 'holds the unit it names, written <File>' -ForEach @(@{ File = './src/A.ps1' }, @{ File = 'src\A.ps1' }, @{ File = '.\src\A.ps1' }) {
+        $p = RepoBaseline @(Entry -File $File)
+        $m = InRepo '.' { Get-PSCxBaselineState @script:gateArgs -Path $p -Unit @(Unit) }
+        Test-PSCxWithinBaseline -Unit (Unit) -Map $m | Should-BeTrue
+        Test-PSCxWithinBaseline -Unit (Unit -Cyc 21) -Map $m | Should-BeFalse
+    }
+
+    It 'holds it from a subdirectory, where the records have other names' {
+        $p = RepoBaseline @(Entry)
+        $m = InRepo 'src' { Get-PSCxBaselineState @script:gateArgs -Path $p -Unit @(Unit -File 'A.ps1') }
+        Test-PSCxWithinBaseline -Unit (Unit -File 'A.ps1') -Map $m | Should-BeTrue
+        # The baseline itself named relative to that directory.
+        $m = InRepo 'src' { Get-PSCxBaselineState @script:gateArgs -Path "../ci/$(Split-Path -Leaf $p)" -Unit @(Unit -File 'A.ps1') }
+        $m.Count | Should-Be 1
+    }
+
+    It 'still refuses a unit that is gone, without blaming the directory' {
+        $p = RepoBaseline @((Entry), (Entry -Name 'Ghost'))
+        { InRepo 'src' { Get-PSCxBaselineState @script:gateArgs -Path $p -Unit @(Unit -File 'A.ps1') } } |
+            Should-Throw -ExceptionMessage 'The baseline * does not describe this run: A.ps1 Ghost is recorded but no such unit was measured*being gated. A ratchet that has*'
+    }
+
+    It 'says where it looked when none of the files is there' {
+        $p = RepoBaseline @(Entry -File 'gone/A.ps1')
+        { InRepo 'src' { Get-PSCxBaselineState @script:gateArgs -Path $p -Unit @(Unit -File 'A.ps1') } } |
+            Should-Throw -ExceptionMessage "*gone/A.ps1 Invoke-Thing is recorded*being gated. None of the files it names is there, seen from '*src' or from the baseline's own directory up. They are relative to *, so run it there. A ratchet that has*"
+    }
+
+    It 'is updated from a subdirectory without renaming what is in it' {
+        # Sorted by the names in the file: from src, z.ps1 has a full path, which sorts elsewhere.
+        $p = RepoBaseline @((Entry -Cyc 40), (Entry -File 'src/B.ps1' -Cyc 40), (Entry -File 'z.ps1' -Cyc 40))
+        $z = (Join-Path $script:blRepo 'z.ps1').Replace([System.IO.Path]::DirectorySeparatorChar, '/')
+        InRepo 'src' { Write-PSCxBaselineFile @script:gateArgs -Path $p -Unit @((Unit -File $z), (Unit -File 'B.ps1'), (Unit -File 'A.ps1')) }
+        FilesIn $p | Should-Be 'src/A.ps1|src/B.ps1|z.ps1'
+        (Get-Content -LiteralPath $p -Raw | ConvertFrom-Json).units[0].cyclomatic | Should-Be 20
+    }
+
+    It 'still ratchets from a subdirectory' {
+        $p = RepoBaseline @(Entry)
+        { InRepo 'src' { Write-PSCxBaselineFile @script:gateArgs -Path $p -Unit @(Unit -File 'A.ps1' -Cyc 21) } } |
+            Should-Throw -ExceptionMessage '*A.ps1 Invoke-Thing is now cyclomatic 21*worse than recorded*'
+    }
+
+    It 'keeps the names over a metric version change too, and starts from the working directory when new' {
+        $p = RepoBaseline @(Entry) -Metric 99
+        InRepo 'src' { Write-PSCxBaselineFile @script:gateArgs -Path $p -Unit @(Unit -File 'A.ps1') }
+        FilesIn $p | Should-Be 'src/A.ps1'
+        $new = Join-Path $script:blRepo 'ci/new.json'
+        InRepo 'src' { Write-PSCxBaselineFile @script:gateArgs -Path $new -Unit @(Unit -File 'A.ps1') }
+        FilesIn $new | Should-Be 'A.ps1'
+    }
+}
+
 Describe 'per-path ceilings in the baseline file (#164)' {
 
     BeforeAll {

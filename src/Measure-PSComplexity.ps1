@@ -368,8 +368,9 @@ function Test-PSComplexity {
         current directory, so run from the repository root.
 
         A changed .ps1 or .psm1 under Path that the run did not read is refused, with -ChangedDiff
-        too: without -Recurse, only the files directly in a directory are read. A file outside Path,
-        or one the config excludes, is left out.
+        too: without -Recurse, only the files directly in a directory are read, and a link inside
+        one is never followed. So is one on another drive or network share than Path, when the two
+        could be one folder. A file outside Path, or one the config excludes, is left out.
 
     .PARAMETER ChangedDiff
         A unified diff, for example the output of `git diff --unified=0 origin/main...HEAD`. Only
@@ -396,8 +397,8 @@ function Test-PSComplexity {
         acceptance fails the build that relies on it instead of ageing silently into a mute
         button, which is what a plain suppression list becomes.
 
-        File must match the record's File exactly -- relative to the working directory with
-        forward slashes, or the full path for a file outside it.
+        File is relative to the working directory, or a full path. ./src/a.ps1 and src\a.ps1 mean the
+        same file as src/a.ps1.
 
     .PARAMETER BaselineFile
         A committed JSON file recording what each already-over-the-limit unit scored, so the gate
@@ -412,6 +413,10 @@ function Test-PSComplexity {
         describing it: the unit was renamed away, it came back under both ceilings, it is also in
         -Accept, or it IMPROVED and the recorded number is now larger than reality. That last one
         is the ratchet tightening; -UpdateBaseline is the one-command fix.
+
+        Its files are named relative to the directory the gate ran in when it was written. When none
+        of them is there from the working directory, they are looked for from the baseline's own
+        directory upward, to the repository root.
 
         An entry is keyed by file and unit, never by line, because a line number moves whenever
         anything above it is edited. A unit whose name carries an ordinal -- Get-Thing#2, how

@@ -9,6 +9,8 @@
 
 $src = Join-Path $PSScriptRoot 'src'
 foreach ($file in @(
+        # What a file is called, whoever wrote its name.
+        'Path.ps1'
         # What the code scores: the AST, the metrics, what a scan reads and gathers.
         'Ast.ps1'
         'Cyclomatic.ps1'

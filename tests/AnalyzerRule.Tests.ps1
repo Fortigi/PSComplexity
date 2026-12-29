@@ -120,6 +120,19 @@ Describe 'the same verdict as the gate' {
         }
     }
 
+    It 'applies the baseline whatever directory the editor runs in (#231)' {
+        $repo = NewRepo -Config '{ "schemaVersion": 1, "baselineFile": "baseline.json" }'
+        [ordered]@{
+            schemaVersion = Get-PSCxBaselineSchemaVersion; metricVersion = Get-PSCxMetricVersion; generatedAt = '2026-01-01T00:00:00Z'
+            units = @([ordered]@{ file = 'src/a.ps1'; unit = 'Big'; cyclomatic = 8; cognitive = 17 })
+        } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $repo 'baseline.json') -Encoding utf8
+        $path = Join-Path $repo 'src/a.ps1'
+        $ast = [System.Management.Automation.Language.Parser]::ParseInput([System.IO.File]::ReadAllText($path), $path, [ref]$null, [ref]$null)
+        Push-Location (Join-Path $repo 'src')
+        try { @(Get-PSCxRuleFinding -Ast $ast).Count | Should-Be 0 }
+        finally { Pop-Location }
+    }
+
     It 'warns as without a baseline when the config names one that is not there yet' {
         (Findings (NewRepo -Config '{ "schemaVersion": 1, "baselineFile": "baseline.json" }')).Count | Should-Be 1
     }

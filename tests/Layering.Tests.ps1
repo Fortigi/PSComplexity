@@ -24,6 +24,15 @@ BeforeAll {
     # One entry per file-to-file RELATIONSHIP, not per call site. Adding a call between two files
     # that already have an edge is free; adding the first one is a decision.
     $script:allowedEdges = @(
+        # Path.ps1 says what a file is called, whoever wrote its name, and reaches nothing. Every file
+        # that takes a path in from outside asks it, so that two of them cannot spell one file two ways.
+        'AnalyzerRule.ps1 -> Path.ps1'
+        'BaselineFile.ps1 -> Path.ps1'
+        'Diff.ps1 -> Path.ps1'
+        'Markdown.ps1 -> Path.ps1'
+        'Measure-PSComplexity.ps1 -> Path.ps1'
+        'Scan.ps1 -> Path.ps1'
+
         # Ast.ps1 is the shared foundation: which units exist, which one owns a node, how deeply
         # it is nested. Both metrics ask it those questions and it asks them nothing back. This
         # arrow must never reverse -- an Ast layer that knew what a cognitive point was would
@@ -44,7 +53,7 @@ BeforeAll {
         # lines are all at hand. InlineAccept.ps1 reaches nothing: it reads tokens and a table.
         'Scan.ps1 -> InlineAccept.ps1'
         # Changed lines from a diff (#168), applied where the unit spans are at hand. Diff.ps1
-        # reaches nothing: it reads text and a span table.
+        # reads text and a span table, and reaches only the reading of a name git quoted.
         'Scan.ps1 -> Diff.ps1'
 
         # The composition root. It owns most of the graph on purpose: it is wiring, so it is
@@ -62,12 +71,12 @@ BeforeAll {
         'Measure-PSComplexity.ps1 -> Report.ps1'
 
         # The config (#164), split as the baseline is: Config.ps1 decides what a config means and
-        # reaches only the scan's path spelling, so an acceptance it resolves names a File exactly
+        # reaches only the path spelling, so an acceptance it resolves names a File exactly
         # as a record does; ConfigFile.ps1 finds and reads the file. Neither knows the gate.
-        'Config.ps1 -> Scan.ps1'
+        'Config.ps1 -> Path.ps1'
         'ConfigFile.ps1 -> Config.ps1'
         'ConfigFile.ps1 -> Report.ps1'
-        'ConfigFile.ps1 -> Scan.ps1'
+        'ConfigFile.ps1 -> Path.ps1'
         'Measure-PSComplexity.ps1 -> Config.ps1'
         'Measure-PSComplexity.ps1 -> ConfigFile.ps1'
 
@@ -81,6 +90,7 @@ BeforeAll {
         # The editor rule (#163) is a second composition root beside the commands: it reaches what
         # the gate reaches -- the scan, the config, the policy and the baseline file -- to give one
         # file the gate's verdict, and nothing reaches it but rules/PSComplexity.Rules.psm1.
+        'AnalyzerRule.ps1 -> BaselineFile.ps1'
         'AnalyzerRule.ps1 -> Config.ps1'
         'AnalyzerRule.ps1 -> ConfigFile.ps1'
         'AnalyzerRule.ps1 -> Policy.ps1'
