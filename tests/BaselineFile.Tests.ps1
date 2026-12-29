@@ -246,6 +246,12 @@ Describe 'a baseline used from another directory, or spelt another way (#231)' {
             Push-Location (Join-Path $script:blRepo $Directory)
             try { & $Do } finally { Pop-Location }
         }
+        function script:Directed { param([string]$Path, $Directory)
+            $doc = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
+            $doc | Add-Member -NotePropertyName directory -NotePropertyValue $Directory
+            $doc | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $Path
+            return $Path
+        }
         function script:FilesIn { param([string]$Path) return (Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json).units.file -join '|' }
     }
 
@@ -305,7 +311,7 @@ Describe 'a baseline used from another directory, or spelt another way (#231)' {
         # Seeded in src, one directory beside the baseline.
         $p = Join-Path $script:blRepo 'ci/dir.json'
         InRepo 'src' { Write-PSCxBaselineFile @script:gateArgs -Path $p -Unit @(Unit -File 'A.ps1') }
-        (Get-Content -LiteralPath $p -Raw | ConvertFrom-Json).directory | Should-Be '../src'
+        (Get-Content -LiteralPath $p -Raw | ConvertFrom-Json).directory | Should-Be 'src'
         # The root and the baseline's folder now have an A.ps1 too, which must not matter.
         $other = (Join-Path $script:blRepo 'A.ps1'), (Join-Path $script:blRepo 'ci/A.ps1')
         foreach ($o in $other) { Set-Content -LiteralPath $o -Value '1' }
@@ -316,17 +322,56 @@ Describe 'a baseline used from another directory, or spelt another way (#231)' {
                 Should-Throw -ExceptionMessage "*src/A.ps1 Invoke-Thing is recorded but no such unit*looked up from '*src'. *"
             InRepo '.' { Write-PSCxBaselineFile @script:gateArgs -Path $p -Unit @(Unit) }
             $doc = Get-Content -LiteralPath $p -Raw | ConvertFrom-Json
-            "$($doc.directory) $($doc.units.file)" | Should-Be '../src A.ps1'
+            "$($doc.directory) $($doc.units.file)" | Should-Be 'src A.ps1'
         }
         finally { Remove-Item -LiteralPath $other }
     }
 
-    It 'looks for the names when the directory it records is not there' {
-        $p = RepoBaseline @(Entry)
+    It 'looks for the names when the directory it records is not there, and says so' {
+        $p = Directed (RepoBaseline @(Entry)) 'nowhere'
+        $m = InRepo '.' { Get-PSCxBaselineState @script:gateArgs -Path $p -Unit @(Unit) -WarningVariable warned 3>$null; $script:said = $warned }
+        $m.Count | Should-Be 1
+        [string]$script:said | Should-BeLikeString "The baseline $p names files relative to '*nowhere', which is not there, so*correct `"directory`" in the baseline."
+        # One that is there is no news.
+        $p = Directed (RepoBaseline @(Entry)) '.'
+        InRepo '.' { $null = Get-PSCxBaselineState @script:gateArgs -Path $p -Unit @(Unit) -WarningVariable warned 3>$null; $script:said = $warned }
+        @($script:said).Count | Should-Be 0
+    }
+
+    It 'refuses a directory that is not one path, in the gate and in an update' {
+        $p = Directed (RepoBaseline @(Entry)) @('src', 'ci')
+        { InRepo '.' { Get-PSCxBaselineState @script:gateArgs -Path $p -Unit @(Unit) } } | Should-Throw -ExceptionMessage "Cannot use the baseline $p : its directory has to be one path*"
+        { InRepo '.' { Write-PSCxBaselineFile @script:gateArgs -Path $p -Unit @(Unit) } } | Should-Throw -ExceptionMessage "Cannot use the baseline $p : its directory has to be one path*"
+    }
+
+    It 'refuses a directory that is there but wrong, in the gate and in an update (#265)' {
+        # ci holds none of the files. Read from there, src/A.ps1 would pass for deleted.
+        $p = Directed (RepoBaseline @(Entry)) 'ci'
+        $before = Get-Content -LiteralPath $p -Raw
+        { InRepo '.' { Get-PSCxBaselineState @script:gateArgs -Path $p -Unit @(Unit) } } |
+            Should-Throw -ExceptionMessage "*ci/src/A.ps1 Invoke-Thing is recorded but no such unit*looked up from '*ci'. *"
+        { InRepo '.' { Write-PSCxBaselineFile @script:gateArgs -Path $p -Unit @(Unit -Cyc 1 -Cog 1) } } |
+            Should-Throw -ExceptionMessage "Refusing to update $p : its names are read from '*ci', which does not hold src/A.ps1, but '*repo' does. The update would*Correct `"directory`" in the baseline, a path*delete their entries."
+        Get-Content -LiteralPath $p -Raw | Should-Be $before
+    }
+
+    It 'trusts a directory that holds one of the files, so another one can be deleted' {
+        # The root has a z.ps1, and src has none any more.
+        $p = Directed (RepoBaseline @((Entry -File 'A.ps1'), (Entry -File 'z.ps1'))) 'src'
+        InRepo '.' { Write-PSCxBaselineFile @script:gateArgs -Path $p -Unit @(Unit) -WarningVariable warned 3>$null; $script:said = $warned }
+        FilesIn $p | Should-Be 'A.ps1'
+        [string]$script:said | Should-Be 'Dropping the entries of src/z.ps1: not there any more, or excluded by the config.'
+    }
+
+    It 'records nothing outside a repository, and uses nothing recorded' {
+        $p = Baseline -Units @(Entry)
+        Directed $p 'src' | Out-Null
+        Push-Location $script:blWork
+        try { Write-PSCxBaselineFile @script:gateArgs -Path $p -Unit @(Unit) -WarningVariable warned 3>$null }
+        finally { Pop-Location }
         $doc = Get-Content -LiteralPath $p -Raw | ConvertFrom-Json
-        $doc | Add-Member -NotePropertyName directory -NotePropertyValue '../nowhere'
-        $doc | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $p
-        (InRepo '.' { Get-PSCxBaselineState @script:gateArgs -Path $p -Unit @(Unit) }).Count | Should-Be 1
+        "[$($doc.directory)] $($doc.units.file)" | Should-Be '[] src/A.ps1'
+        @($warned).Count | Should-Be 0
     }
 }
 
@@ -393,6 +438,30 @@ Describe 'an update that did not read every file of the baseline (#232)' {
     It 'drops nothing silently for a file renamed only in case' -Skip:(-not $IsLinux) {
         # Read by this run: its unit is one the baseline has never recorded.
         { Update @(Entry -File 'src/a.ps1') } | Should-Throw -ExceptionMessage '*src/A.ps1 Invoke-Thing*not in the baseline*'
+    }
+
+    It 'is refused from a package that has one of the files, for a baseline that names no directory (#265)' {
+        # Read from the package, tests/T.ps1 would pass for deleted.
+        $pkg = Join-Path $script:lossRepo 'pkg'
+        New-Item -ItemType Directory -Path (Join-Path $pkg 'src') | Out-Null
+        Set-Content -LiteralPath (Join-Path $pkg 'src/A.ps1') -Value '1'
+        try {
+            { Update @((Entry), (Entry -File 'tests/T.ps1')) -From 'pkg' } |
+                Should-Throw -ExceptionMessage "*its names are read from '*pkg', which does not hold tests/T.ps1, but '*loss' does. The update*Run it from the directory the baseline was written in, or,*first."
+            Get-Content -LiteralPath $script:lossFile -Raw | Should-Be $script:lossBefore
+        }
+        finally { Remove-Item -LiteralPath $pkg -Recurse }
+    }
+
+    It 'lets a baseline that names no directory lose a deleted file its own directory had' {
+        # The same shape the other way round: the baseline is where the run is.
+        $away = @{ Name = @('src/A.ps1', 'src/T.ps1'); Recorded = $false; PathComparison = $script:PathCmp }
+        $inner = Join-Path $script:lossRepo 'tests'
+        Get-PSCxDirectoryFault @away -Base $inner -Start $inner -Root $inner | Should-BeNull
+        Get-PSCxDirectoryFault @away -Base $inner -Start $script:lossRepo -Root $inner | Should-BeLikeString '*does not hold src/A.ps1, but*'
+        # A full path says nothing about a directory, and neither does a name that is nowhere.
+        $away.Name = @((Join-Path $script:lossRepo 'src/A.ps1'), 'src/T.ps1', '')
+        Get-PSCxDirectoryFault @away -Base $inner -Start $script:lossRepo -Root $inner | Should-BeNull
     }
 
     It 'compares the names as the file system does' {

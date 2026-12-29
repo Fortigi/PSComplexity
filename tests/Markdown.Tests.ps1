@@ -89,6 +89,12 @@ Describe 'comparing with a previous report' {
         Get-PSCxCompareFault -Document ([pscustomobject]@{ generatedFrom = 'PSComplexity'; metricVersion = 2; units = @() }) -MetricVersion 3 |
             Should-Be 'it was measured with metric version 2 and this run with 3, so its numbers are not comparable'
         Get-PSCxCompareFault -Document ([pscustomobject]@{ generatedFrom = 'PSComplexity'; metricVersion = 3; units = @() }) -MetricVersion 3 | Should-BeNull
+        # Also with one changed file, or none that was PowerShell (#235).
+        foreach ($case in @('null', $false), @('["src/a.ps1"]', $true), @('[]', $true)) {
+            $document = '{"generatedFrom":"PSComplexity","metricVersion":3,"units":[],"scope":{"changedFile":' + $case[0] + '}}' | ConvertFrom-Json
+            $fault = Get-PSCxCompareFault -Document $document -MetricVersion 3
+            "$fault".StartsWith('it measured only changed files') | Should-Be $case[1]
+        }
     }
 
     It 'sorts units into new, worse and better, by file and unit, ignoring unchanged ones' {
