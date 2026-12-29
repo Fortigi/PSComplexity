@@ -551,9 +551,48 @@ function Get-PSCxSuiteLegFault {
     if (-not (Test-PSCxChildStarted -Output $Output)) {
         return "PowerShell ${Version}: it ended with exit code $ExitCode before it ran a line of the suite, so nothing was proven. Not a module failure."
     }
-    if ($ExitCode -eq 0) { return $null }
+    # The folder a runtime is in says which version it should be, not which one it is.
+    if (@($Output | Where-Object { [string]$_ -ceq "STARTED $Version" }).Count -eq 0) {
+        return "PowerShell ${Version}: the PowerShell that ran is another version ($(@($Output | Where-Object { [string]$_ -match '^STARTED ' })[0])), so nothing was proven. Delete the downloaded runtimes and run again."
+    }
+    if ($ExitCode -eq 0) {
+        # A test that ends the process also gives exit code 0. The child writes this line after the last test.
+        if (@($Output | Where-Object { [string]$_ -match '^  PowerShell \S+: \d+ tests passed' }).Count -gt 0) { return $null }
+        return "PowerShell ${Version}: the suite stopped before its end, although the exit code is 0. A test may have ended the process."
+    }
     if ($ExitCode -eq 1) { return "PowerShell ${Version}: this project's own tests fail on it. They are named above." }
     return "PowerShell ${Version}: Pester could not run the suite on it (exit code $ExitCode), so nothing was proven. Not a module failure."
+}
+
+# The tests that cannot pass before PowerShell 7.4, each because of a tool and not because of the module.
+$script:PSCxOlderHostGap = @(
+    # Test-Json skips `const` and `if` there.
+    'the published config schema.agrees with the module on {"schemaVersion": 2}'
+    'the published report schema.refuses a measurement report that carries a verdict'
+    # The pinned PSScriptAnalyzer does not load there.
+    'the PSScriptAnalyzer rule module.warns once, on the unit over the ceiling, under its own rule name'
+)
+
+function Get-PSCxSuiteGapFault {
+    # The tests that passed on this host and not on one other PowerShell, or $null when there is none
+    # besides the listed ones. A leg without a failed test can still have skipped one, or never found it.
+    [OutputType([string])]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [version]$Version,
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [string[]]$HostPassed,
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [string[]]$LegPassed,
+        [AllowEmptyCollection()] [string[]]$Gap = $script:PSCxOlderHostGap
+    )
+    if ($HostPassed.Count -eq 0) { return "PowerShell ${Version}: no test passed on this host, so there was nothing to compare with." }
+    $known = $Version -lt [version]'7.4' ? $Gap : @()
+    $lost = @($HostPassed | Where-Object { $_ -cnotin $LegPassed -and $_ -cnotin $known } | Select-Object -Unique)
+    if ($lost) {
+        return "PowerShell ${Version}: $($lost.Count) test(s) that pass on this host were skipped or not found: $($lost -join '; '). If the reason is a tool, list the test in `$script:PSCxOlderHostGap in tools/ReleaseDecisions.ps1."
+    }
+    $back = @($known | Where-Object { $_ -cin $LegPassed })
+    if ($back) { return "PowerShell ${Version}: `$script:PSCxOlderHostGap lists test(s) that do pass on it: $($back -join '; '). Take them off the list." }
+    return $null
 }
 
 function Get-PSCxProcessStateFault {

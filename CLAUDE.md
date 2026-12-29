@@ -608,6 +608,8 @@ and expensive to rebuild, and because each one has already earned its keep.
   PowerShell build in that place; an older Pester has no `Should-Be`. If a later Pester drops that
   build, the gate says so. A test that cannot hold on an older host asks that host for the ability, as
   `tests/Report.Tests.ps1` does for `const` in `Test-Json`, and never compares version numbers.
+  A test that passes on the runner's own PowerShell and not in a leg fails the gate, skipped or not,
+  unless `$script:PSCxOlderHostGap` lists it.
 
   **Write `src/` for the whole range, not for the newest host** (#215). Prefer the form that means the
   same on 7.0 and on the newest PowerShell. If a newer one makes part of a line do nothing, rewrite the

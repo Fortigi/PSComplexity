@@ -610,7 +610,16 @@ Describe 'Get-PSCxPesterLegFault' {
 
 Describe 'Get-PSCxSuiteLegFault' {
     It 'has nothing to say about a suite that passed' {
-        Get-PSCxSuiteLegFault -Version 7.0.13 -ExitCode 0 -Output @('STARTED 7.0.13', 'more') | Should-BeNull
+        Get-PSCxSuiteLegFault -Version 7.0.13 -ExitCode 0 -Output @('STARTED 7.0.13', '  PowerShell 7.0.13: 9 tests passed, 1 skipped, in 3 s.') | Should-BeNull
+    }
+
+    It 'refuses a run that ended without its last line, whatever its exit code says' {
+        Get-PSCxSuiteLegFault -Version 7.0.13 -ExitCode 0 -Output @('STARTED 7.0.13', 'a warning') | Should-BeLikeString '*the suite stopped before its end*'
+    }
+
+    It 'refuses a PowerShell that is not the version it was asked for' {
+        Get-PSCxSuiteLegFault -Version 7.5.13 -ExitCode 0 -Output @('STARTED 7.7.1', '  PowerShell 7.7.1: 9 tests passed, 1 skipped, in 3 s.') |
+            Should-BeLikeString 'PowerShell 7.5.13: the PowerShell that ran is another version (STARTED 7.7.1)*'
     }
 
     It 'blames neither the module nor the tests when PowerShell ran nothing, whatever its exit code' {
@@ -623,6 +632,23 @@ Describe 'Get-PSCxSuiteLegFault' {
     It 'tells a failed test from a Pester that did not work' {
         Get-PSCxSuiteLegFault -Version 7.0.13 -ExitCode 1 -Output @('STARTED 7.0.13') | Should-Be "PowerShell 7.0.13: this project's own tests fail on it. They are named above."
         Get-PSCxSuiteLegFault -Version 7.0.13 -ExitCode 2 -Output @('STARTED 7.0.13') | Should-BeLikeString '*Pester could not run the suite on it (exit code 2)*Not a module failure.'
+    }
+}
+
+Describe 'Get-PSCxSuiteGapFault' {
+    It 'accepts the listed tests before 7.4, and nowhere else' {
+        Get-PSCxSuiteGapFault -Version 7.3.12 -HostPassed 'a', 'b' -LegPassed 'a' -Gap 'b' | Should-BeNull
+        Get-PSCxSuiteGapFault -Version 7.4.22 -HostPassed 'a', 'b' -LegPassed 'a' -Gap 'b' | Should-BeLikeString 'PowerShell 7.4.22: 1 test(s) that pass on this host were skipped or not found: b. *'
+        Get-PSCxSuiteGapFault -Version 7.4.22 -HostPassed 'a', 'b' -LegPassed 'b', 'a' -Gap 'b' | Should-BeNull
+    }
+
+    It 'names a test that is lost and not listed' {
+        Get-PSCxSuiteGapFault -Version 7.3.12 -HostPassed 'a', 'b', 'c' -LegPassed 'a' -Gap 'b' | Should-BeLikeString '*1 test(s)*not found: c. *'
+    }
+
+    It 'refuses a listed test that passes after all, and a host on which nothing passed' {
+        Get-PSCxSuiteGapFault -Version 7.3.12 -HostPassed 'a', 'b' -LegPassed 'a', 'b' -Gap 'b' | Should-BeLikeString '*do pass on it: b. *'
+        Get-PSCxSuiteGapFault -Version 7.3.12 -HostPassed @() -LegPassed @() | Should-BeLikeString '*nothing to compare with*'
     }
 }
 

@@ -47,7 +47,9 @@ param(
     [string]$RuntimeRoot,
     [string]$Expected,
     # The Pester manifest for the suite. With -Child it means: run the suite, not the fixture.
-    [string]$PesterManifest
+    [string]$PesterManifest,
+    # Where that child writes the names of the tests that passed, one per line.
+    [string]$ResultFile
 )
 
 $ErrorActionPreference = 'Stop'
@@ -204,6 +206,31 @@ function Copy-PSCxPesterForOlderHost {
     return (Join-Path $Destination 'Pester.psd1')
 }
 
+function Invoke-PSCxSuiteChild {
+    # The whole suite in one PowerShell: its Output, its ExitCode and the names of the tests that Passed.
+    [OutputType([pscustomobject])]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [string]$Version,
+        [Parameter(Mandatory)] [string]$Exe,
+        [Parameter(Mandatory)] [string]$PesterManifest,
+        [Parameter(Mandatory)] [string]$ResultFile
+    )
+    try {
+        # Tells the tests that this is not the PowerShell the project itself is developed on.
+        $env:PSCX_COMPAT_LEG = $Version
+        $out = & $Exe -NoProfile -File $PSCommandPath -Child -PesterManifest $PesterManifest -ResultFile $ResultFile 2>&1
+        $code = $LASTEXITCODE
+    }
+    catch {
+        $out = @("could not launch: $($_.Exception.Message)")
+        $code = 1
+    }
+    finally { $env:PSCX_COMPAT_LEG = $null }
+    $passed = [string[]]@(if (Test-Path -LiteralPath $ResultFile) { Get-Content -LiteralPath $ResultFile })
+    return [pscustomobject]@{ Output = $out; ExitCode = $code; Passed = $passed }
+}
+
 if ($Child -and $PesterManifest) {
     # The whole suite on one host. Exit 2 says that Pester did not work, exit 1 that the tests failed.
     Write-Output "STARTED $($PSVersionTable.PSVersion)"
@@ -217,7 +244,7 @@ if ($Child -and $PesterManifest) {
         exit 2
     }
     Import-Module (Join-Path $repo 'PSComplexity.psd1') -Force
-    $files = @(Get-ChildItem -LiteralPath (Join-Path $repo 'tests') -Filter *.Tests.ps1 | ForEach-Object FullName)
+    $files = @(Get-ChildItem -LiteralPath (Join-Path $repo 'tests') -Filter *.Tests.ps1 -Recurse | ForEach-Object FullName)
     $cfg.Run.Path = $files
     $cfg.Run.PassThru = $true
     $cfg.Output.Verbosity = 'None'
@@ -236,6 +263,8 @@ if ($Child -and $PesterManifest) {
         Write-Output $fault
         exit 1
     }
+    # A name can hold the text of a test case, and so a line break.
+    Set-Content -LiteralPath $ResultFile -Value @($result.Passed | ForEach-Object { $_.ExpandedPath -replace '\s+', ' ' }) -Encoding utf8
     Write-Output "  PowerShell $($PSVersionTable.PSVersion): $($result.PassedCount) tests passed, $($result.SkippedCount) skipped, in $([int]$result.Duration.TotalSeconds) s."
     exit 0
 }
@@ -311,6 +340,14 @@ try {
     $olderPester = Copy-PSCxPesterForOlderHost -ModuleBase $installed.ModuleBase -Destination (Join-Path $root 'pester')
     Write-Output "Proving $(@($Version).Count) PowerShell version(s) against $(@($expected -split "`n").Count) measured rows."
 
+    # The suite on this host first: a test that passes here has to pass on every other version.
+    $installedPester = Join-Path $installed.ModuleBase 'Pester.psd1'
+    $own = Invoke-PSCxSuiteChild -Version $PSVersionTable.PSVersion -Exe (Join-Path $PSHOME ($IsWindows ? 'pwsh.exe' : 'pwsh')) `
+        -PesterManifest $installedPester -ResultFile (Join-Path $root 'passed-here.txt')
+    $fault = Get-PSCxSuiteLegFault -Version $PSVersionTable.PSVersion -ExitCode $own.ExitCode -Output $own.Output
+    $own.Output | Where-Object { $fault -or $_ -match '^  PowerShell ' } | ForEach-Object { Write-Output "  $_" }
+    if ($fault) { throw "There is nothing to compare the other versions with. $fault" }
+
     $faults = [System.Collections.Generic.List[string]]::new()
     foreach ($v in $Version) {
         Write-Output "  PowerShell ${v}: obtaining runtime if it is not already unpacked"
@@ -349,19 +386,11 @@ try {
         }
 
         # PowerShell 7.4 is the first on .NET 8.
-        $pester = [version]$v -lt [version]'7.4' ? $olderPester : (Join-Path $installed.ModuleBase 'Pester.psd1')
-        try {
-            # Tells the tests that this is not the PowerShell the project itself is developed on.
-            $env:PSCX_COMPAT_LEG = $v
-            $out = & $exe -NoProfile -File $PSCommandPath -Child -PesterManifest $pester 2>&1
-            $code = $LASTEXITCODE
-        }
-        catch {
-            $out = @("could not launch: $($_.Exception.Message)")
-            $code = 1
-        }
-        finally { $env:PSCX_COMPAT_LEG = $null }
-        $fault = Get-PSCxSuiteLegFault -Version $v -ExitCode $code -Output $out
+        $pester = [version]$v -lt [version]'7.4' ? $olderPester : $installedPester
+        $leg = Invoke-PSCxSuiteChild -Version $v -Exe $exe -PesterManifest $pester -ResultFile (Join-Path $root "passed-$v.txt")
+        $out = $leg.Output
+        $fault = Get-PSCxSuiteLegFault -Version $v -ExitCode $leg.ExitCode -Output $out
+        if (-not $fault) { $fault = Get-PSCxSuiteGapFault -Version $v -HostPassed $own.Passed -LegPassed $leg.Passed }
         # The warnings the tests cause on purpose only matter beside a failure.
         $out | Where-Object { $fault -or $_ -match '^  PowerShell ' } | ForEach-Object { Write-Output "  $_" }
         if ($fault) { $faults.Add($fault) }
