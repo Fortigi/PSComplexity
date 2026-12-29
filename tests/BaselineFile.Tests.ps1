@@ -406,6 +406,16 @@ Describe 'a baseline with a directory, in a copy without .git (#269)' {
         { RunFrom '.' @(Unit) } | Should-Throw -ExceptionMessage "*pkg/src/A.ps1 Invoke-Thing is recorded but no such unit*looked up from '*pkg'. *"
     }
 
+    It 'finds the package from the root when the baseline is kept outside it: <At>' -ForEach @(@{ At = 'base.json' }, @{ At = 'baselines/base.json' }) {
+        Copied $script:both $At 'pkg'
+        (RunFrom '.' @(Unit -File 'pkg/src/A.ps1')).Count | Should-Be 1
+        (RunFrom 'pkg' @(Unit)).Count | Should-Be 1
+        { RunFrom '.' @(Unit) } | Should-Throw -ExceptionMessage "*pkg/src/A.ps1 Invoke-Thing is recorded but no such unit*looked up from '*pkg'. *"
+        # The root need not hold the name at all.
+        Copied 'pkg/src/A.ps1' $At 'pkg'
+        (RunFrom '.' @(Unit -File 'pkg/src/A.ps1')).Count | Should-Be 1
+    }
+
     It 'refuses when two directories can be meant, in the gate and in an update' {
         # Written in the root and kept in the package. Nothing says which of the two src/A.ps1 it holds.
         Copied $script:both 'pkg/base.json' '.'

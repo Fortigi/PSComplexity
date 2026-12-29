@@ -779,7 +779,8 @@ function Get-PSCxSwallowedFailureFault {
           of the matrix still counts as success.
         - A job with an `os` matrix that does not run on `matrix.os`. Every leg then runs on one
           system, under names that say otherwise.
-        - An `os` matrix that does not name both systems.
+        - An `os` matrix that does not name both systems, or an `os` key in a form or place these rules
+          do not read, such as one in quotes or under `include`.
         - A `shell` other than plain `pwsh`. One with a command line of its own can end with exit 0.
         - No `if: always()` on the aggregate. A failed job then SKIPS it, and GitHub accepts a
           skipped required check as passed.
@@ -803,6 +804,9 @@ function Get-PSCxSwallowedFailureFault {
         if ($l -match '^        os:(.*)$') { $osOf[$job] = $Matches[1].Trim(); $inOs = $true }
         elseif ($inOs -and $l -match '^(?: {9,}|        (?=[-\]]))(.*)$') { $osOf[$job] = "$($osOf[$job]) $($Matches[1].Trim())".Trim() }
         elseif ($l.Trim()) { $inOs = $false }
+        if ($l -match '(^|[\s{,])["'']?os["'']?\s*:' -and $l -notmatch '^        os:|exclude') {
+            $faults.Add("The job '$job' has an os matrix that cannot be read: '$($l.Trim())'. Write it under 'matrix:' as os: [ubuntu-latest, windows-latest].")
+        }
         if ($l -match '\bshell["'']?\s*:(.*)$' -and (ConvertFrom-PSCxYamlScalar -Text $Matches[1]) -cne 'pwsh') {
             $faults.Add("The job '$job' has the shell '$($Matches[1].Trim())', which can end well after a command failed. Write shell: pwsh.")
         }

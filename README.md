@@ -418,7 +418,8 @@ When the folder in `directory` is not there, the gate and `-UpdateBaseline` refu
 renaming that folder, correct `directory` in the file.
 
 In a copy without `.git`, such as an unpacked zip, the root of the repository is not known. The gate then
-takes the folder whose path ends as `directory` says, or the only one that holds the baseline's files. When
+looks from the folder it runs in, and from the baseline's own and the ones above it. It takes the folder whose
+path ends as `directory` says, or the only one that holds the baseline's files. When
 two folders can be meant, it refuses the baseline: keep `.git` in the copy, or make an empty folder of that
 name in its root.
 

@@ -38,7 +38,8 @@ function Get-PSCxRecordedDirectory {
     if ($repository) { return Get-PSCxWrittenFull -Path $Document.directory -Root $repository }
     # A copy without .git has no root to start from (#269). What can be meant are the directories that hold
     # a file the baseline names, and of those the ones whose path ends as recorded, when there are any.
-    $holding = @(Get-PSCxHoldingDirectory -Name @($Document.units | ForEach-Object { [string]$_.file }) -Start $Start -Root $Root -PathComparison $PathComparison)
+    $holding = @(Get-PSCxHoldingDirectory -Name @($Document.units | ForEach-Object { [string]$_.file }) -Below $Document.directory `
+            -Start $Start -Root $Root -PathComparison $PathComparison)
     $fitting = @($holding | Where-Object { $_.Replace([System.IO.Path]::DirectorySeparatorChar, '/').EndsWith("/$($Document.directory)", $PathComparison) })
     return $fitting ? $fitting : $holding
 }

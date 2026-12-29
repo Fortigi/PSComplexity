@@ -253,11 +253,14 @@ function Get-PSCxNameBase {
 
 function Get-PSCxHoldingDirectory {
     # Every directory that holds one of the named files: of Root, Start and all directories above Start,
-    # each once under whatever name. For telling whether more than one can be meant.
+    # and of Below seen from each of those, each once under whatever name. For telling whether more than
+    # one can be meant.
     [OutputType([string])]
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)] [AllowEmptyCollection()] [AllowEmptyString()] [string[]]$Name,
+        # A relative directory: the run and the baseline can both be above the one that is meant.
+        [Parameter(Mandatory)] [string]$Below,
         [Parameter(Mandatory)] [string]$Start,
         [Parameter(Mandatory)] [string]$Root,
         [Parameter(Mandatory)] [System.StringComparison]$PathComparison
@@ -265,16 +268,11 @@ function Get-PSCxHoldingDirectory {
     $known = [System.Collections.Generic.Dictionary[string, string]]::new()
     $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::FromComparison($PathComparison))
     $relative = @($Name | Where-Object { $_ -and -not [System.IO.Path]::IsPathRooted($_) } | Select-Object -Unique)
-    $directory = $Root
     $next = $Start
-    while ($directory) {
-        if ($seen.Add((Get-PSCxRealPath -Path $directory -Known $known))) {
-            foreach ($n in $relative) {
-                if ([System.IO.File]::Exists((Resolve-PSCxWrittenPath -Path $n -Root $directory))) { $directory; break }
-            }
-        }
-        $directory = $next
-        if ($next) { $next = Split-Path -Parent $next }
+    $place = @($Root; while ($next) { $next; $next = Split-Path -Parent $next })
+    foreach ($directory in $place | ForEach-Object { $_; Get-PSCxWrittenFull -Path $Below -Root $_ }) {
+        $held = @($relative | Where-Object { [System.IO.File]::Exists((Resolve-PSCxWrittenPath -Path $_ -Root $directory)) })
+        if ($held -and $seen.Add((Get-PSCxRealPath -Path $directory -Known $known))) { $directory }
     }
 }
 

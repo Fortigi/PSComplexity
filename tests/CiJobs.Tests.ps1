@@ -139,6 +139,15 @@ Describe 'Get-PSCxSwallowedFailureFault' {
         $f[0] | Should-BeLikeString "The job 'gates' has the os matrix *does not run on both systems*"
     }
 
+    It 'refuses an os matrix in a form it cannot read: <_>' -ForEach @(
+        '        "os": [ubuntu-latest]', "        'os' : [ubuntu-latest]", '        os : [ubuntu-latest]', '        include: [{ os: ubuntu-latest }]'
+        '          - os: ubuntu-latest', '            os: ubuntu-latest', '      matrix: {os: [ubuntu-latest]}', '      matrix: { part: [a],os: [ubuntu-latest] }'
+    ) {
+        $f = @(Get-PSCxSwallowedFailureFault -Line (Edited -Find '        os: [ubuntu-latest, windows-latest]' -Replace $_))
+        $f.Count | Should-Be 1
+        $f[0] | Should-BeLikeString "The job 'gates' has an os matrix that cannot be read: *"
+    }
+
     It 'catches a shell that can hide a failure: <_>' -ForEach @(
         '        shell: pwsh -Command "& {0}; exit 0"', '        "shell" : bash', '    defaults: { run: { shell: sh } }'
     ) {

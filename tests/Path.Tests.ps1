@@ -516,7 +516,7 @@ Describe 'Test-PSCxMaybeSameVolume (#244)' {
 Describe 'Get-PSCxHoldingDirectory (#269)' {
     It 'gives every directory from the start up that holds a name, and the run''s own' {
         $root = NewTree 'src/a.ps1', 'pkg/src/a.ps1', 'pkg/ci/x', 'other/src/b.ps1'
-        $names = @{ Name = 'src/none.ps1', 'src/a.ps1', '', (Join-Path $root 'other/src/b.ps1'); Start = (Join-Path $root 'pkg/ci'); PathComparison = $script:PathCmp }
+        $names = @{ Name = 'src/none.ps1', 'src/a.ps1', '', (Join-Path $root 'other/src/b.ps1'); Start = (Join-Path $root 'pkg/ci'); PathComparison = $script:PathCmp; Below = '.' }
         @(Get-PSCxHoldingDirectory @names -Root (Join-Path $root 'other')) | Should-BeCollection @((Join-Path $root 'pkg'), $root)
         # The run's own first, and once, under a linked name too.
         @(Get-PSCxHoldingDirectory @names -Root $root) | Should-BeCollection @($root, (Join-Path $root 'pkg'))
@@ -525,9 +525,17 @@ Describe 'Get-PSCxHoldingDirectory (#269)' {
         @(Get-PSCxHoldingDirectory @names -Root $link) | Should-BeCollection @($link, $root)
     }
 
+    It 'gives the recorded directory below each of them too, once' {
+        $root = NewTree 'src/a.ps1', 'pkg/src/a.ps1', 'pkg/ci/x', 'out/pkg/src/a.ps1', 'out/x'
+        $names = @{ Name = 'src/a.ps1'; Below = 'pkg'; PathComparison = $script:PathCmp }
+        @(Get-PSCxHoldingDirectory @names -Start $root -Root $root) | Should-BeCollection @($root, (Join-Path $root 'pkg'))
+        @(Get-PSCxHoldingDirectory @names -Start (Join-Path $root 'pkg/ci') -Root (Join-Path $root 'out')) |
+            Should-BeCollection @((Join-Path $root 'out/pkg'), (Join-Path $root 'pkg'), $root)
+    }
+
     It 'compares directories as the file system does' {
         $root = NewTree 'src/a.ps1'
-        $names = @{ Name = @('src/a.ps1'); Start = $root; Root = $root.ToUpperInvariant() }
+        $names = @{ Name = @('src/a.ps1'); Start = $root; Root = $root.ToUpperInvariant(); Below = '.' }
         Mock Resolve-PSCxWrittenPath { Join-Path $script:oneTree 'src/a.ps1' }
         $script:oneTree = $root
         $one = @(Get-PSCxHoldingDirectory @names -PathComparison OrdinalIgnoreCase).Count
@@ -536,8 +544,8 @@ Describe 'Get-PSCxHoldingDirectory (#269)' {
 
     It 'gives nothing when no directory holds a name' {
         $root = NewTree 'src/a.ps1'
-        @(Get-PSCxHoldingDirectory -Name 'src/none.ps1' -Start $root -Root $root -PathComparison $script:PathCmp).Count | Should-Be 0
-        @(Get-PSCxHoldingDirectory -Name @() -Start $root -Root $root -PathComparison $script:PathCmp).Count | Should-Be 0
+        @(Get-PSCxHoldingDirectory -Name 'src/none.ps1' -Below 'src' -Start $root -Root $root -PathComparison $script:PathCmp).Count | Should-Be 0
+        @(Get-PSCxHoldingDirectory -Name @() -Below 'src' -Start $root -Root $root -PathComparison $script:PathCmp).Count | Should-Be 0
     }
 }
 
