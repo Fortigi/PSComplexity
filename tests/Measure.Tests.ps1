@@ -1868,6 +1868,29 @@ Describe 'gating only the changed lines (#168)' {
             Should-Throw -ExceptionMessage '*Ghost is accepted but no such unit was measured*'
     }
 
+    It 'reports an acceptance only when its unit was gated, in the code or in a list (#233)' {
+        # One breaching unit accepted in the code and one by the list; the diff touches one of them.
+        $name = "both-$([System.Guid]::NewGuid().ToString('N')).ps1"
+        Set-Content -LiteralPath (Join-Path $script:d168 $name) -Encoding utf8 -Value @(
+            '# PSCx-Accept: three ifs, on purpose'
+            'function InCode { param($a) if ($a) { if ($a) { if ($a) { 1 } } } }'
+            'function InList { param($a) if ($a) { if ($a) { if ($a) { 1 } } } }'
+        )
+        $run = {
+            param([string]$Hunk)
+            $rp = Join-Path $script:d168 "r-$([System.Guid]::NewGuid().ToString('N'))"
+            $diff = @((LegacyDiff $Hunk) -replace 'legacy\.ps1', $name)
+            InD168 { Test-PSComplexity -Path . @script:d168Ceil -ChangedDiff $diff -ReportPath "$rp.json" -MarkdownPath "$rp.md" `
+                    -Accept @(@{ File = $name; Unit = 'InList'; Reason = 'legacy' }) } | Should-BeTrue
+            Get-Content -LiteralPath "$rp.md" -Raw | Should-BeLikeString '*1 unit(s) accepted with a written reason.*'
+            $report = Get-Content -LiteralPath "$rp.json" -Raw | ConvertFrom-Json
+            @($report.units.Unit) -join ',' | Should-Be (@($report.accepted.unit) -join ',')
+            return @($report.accepted.unit) -join ','
+        }
+        & $run '@@ -2 +2 @@' | Should-Be 'InCode'
+        & $run '@@ -3 +3 @@' | Should-Be 'InList'
+    }
+
     It 'still judges a baseline entry for an untouched unit in a changed file' {
         $bl = Join-Path $script:d168 "bl-$([System.Guid]::NewGuid().ToString('N')).json"
         InD168 { Test-PSComplexity -Path . @script:d168Ceil -BaselineFile $bl -UpdateBaseline } | Should-BeTrue

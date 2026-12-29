@@ -142,6 +142,44 @@ function Test-PSCxOverCeiling {
     return ($Unit.Cyclomatic -gt $ceiling.Cyclomatic -or $Unit.Cognitive -gt $ceiling.Cognitive)
 }
 
+function Get-PSCxBreach {
+    # Units over a ceiling, each with the ceilings it faced: [pscustomobject]@{ Unit; MaxCyclomatic;
+    # MaxCognitive }. The gate asks this once for its violations and hands the answer to everything
+    # that names a ceiling -- the warnings, the SARIF, the Markdown, the editor rule -- so none of them
+    # works out a limit for itself and no two can print a different one for the same unit.
+    [OutputType([pscustomobject])]
+    [CmdletBinding()]
+    param(
+        # The units Get-PSCxUnacceptedUnit found. Not checked again here.
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [object[]]$Unit,
+        [Parameter(Mandatory)] [int]$MaxCyclomatic,
+        [Parameter(Mandatory)] [int]$MaxCognitive,
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [hashtable]$FileCeiling
+    )
+    foreach ($u in $Unit) {
+        $ceiling = Get-PSCxUnitCeiling -File ([string]$u.File) -MaxCyclomatic $MaxCyclomatic `
+            -MaxCognitive $MaxCognitive -FileCeiling $FileCeiling
+        [pscustomobject]@{ Unit = $u; MaxCyclomatic = $ceiling.Cyclomatic; MaxCognitive = $ceiling.Cognitive }
+    }
+}
+
+function Select-PSCxGatedAcceptance {
+    # The acceptances that excused a unit this run gated, which is what a report may say it excused.
+    #
+    # An acceptance is CHECKED against every unit of the files read, but a -ChangedDiff run gates only
+    # some of those. Listed anyway, one for an untouched unit names a unit the report does not hold.
+    [OutputType([object])]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [object[]]$Accept,
+        # The gated units, not the measured ones.
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [object[]]$Unit,
+        [Parameter(Mandatory)] [System.StringComparison]$PathComparison
+    )
+    $gated = Get-PSCxPolicyLookup -Record $Unit -PathComparison $PathComparison
+    $Accept | Where-Object { $gated.ContainsKey((Get-PSCxPolicyKey -File ([string]$_.File) -Unit ([string]$_.Unit))) }
+}
+
 function Get-PSCxInlineAcceptFault {
     # Why the acceptances written in the code (#165) cannot be applied, as text. Nothing when they
     # can. Whether each still describes the run is the ordinary acceptance check, after this.

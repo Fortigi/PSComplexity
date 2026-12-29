@@ -33,6 +33,11 @@ path is refused, because `-Recurse` does not follow that link: give the director
 A changed file on another drive or network share than the path is refused when the two could be one
 folder. A gate can therefore stop on a change it passed over before.
 
+**A report on changed lines lists only the acceptances it used.** With `-ChangedDiff`, `accepted` in the
+JSON report also held accepted units of the changed files that the change did not touch, so it named units
+that were not under `units`, and the Markdown summary counted them. Both now leave those out. The verdict
+does not change, and an acceptance that no longer fits its unit is still refused, touched or not.
+
 ## [0.7.3] - 2026-12-28
 
 ### For consumers

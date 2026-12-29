@@ -318,7 +318,7 @@ function Test-PSComplexity {
 
         A gate report carries everything a measurement report does -- units, scope, skipped
         files, summary, metric version -- plus the ceilings that applied, the verdict, the units
-        that breached, and every acceptance with its argument. That last part is deliberate: a
+        that breached, and every gated unit's acceptance with its argument. That is deliberate: a
         report that said "passed" without saying what it excused would be the mute button the
         acceptance concept exists instead of.
 
@@ -639,26 +639,29 @@ function Test-PSComplexity {
         $violations = @(Get-PSCxUnacceptedUnit -Unit $units -Accept $Accept `
                 -MaxCyclomatic $MaxCyclomatic -MaxCognitive $MaxCognitive -BaselineMap $baselineMap `
                 -PathComparison $scan.PathComparison -FileCeiling $fileCeiling)
-        foreach ($v in $violations) {
-            # The ceilings THIS unit faced, which a per-path override may have moved.
-            $ceiling = Get-PSCxUnitCeiling -File $v.File -MaxCyclomatic $MaxCyclomatic -MaxCognitive $MaxCognitive -FileCeiling $fileCeiling
+        # Each with the ceilings IT faced, which a per-path override may have moved.
+        $breaches = @(Get-PSCxBreach -Unit $violations -MaxCyclomatic $MaxCyclomatic -MaxCognitive $MaxCognitive -FileCeiling $fileCeiling)
+        foreach ($b in $breaches) {
+            $v = $b.Unit
             Write-Warning ("{0}:{1} {2} -- cyclomatic {3} (max {4}), cognitive {5} (max {6})" -f `
-                    $v.File, $v.Line, $v.Unit, $v.Cyclomatic, $ceiling.Cyclomatic, $v.Cognitive, $ceiling.Cognitive)
+                    $v.File, $v.Line, $v.Unit, $v.Cyclomatic, $b.MaxCyclomatic, $v.Cognitive, $b.MaxCognitive)
         }
         # Recomputed from the same two inputs the verdict used, rather than collected as a side
         # effect while deciding. A second pass is cheap; a list built inside the decision drifts
         # from it the first time either changes.
         $baselined = @($units | Where-Object { Test-PSCxWithinBaseline -Unit $_ -Map $baselineMap })
-        $passed = $violations.Count -eq 0
-        Write-PSCxGateArtifact -Scan $scan -Passed $passed -Violation $violations -Accept $Accept `
+        # Out of what this run gated, as the line above is: the policy was checked against more.
+        $excused = @(Select-PSCxGatedAcceptance -Accept $Accept -Unit $units -PathComparison $scan.PathComparison)
+        $passed = $breaches.Count -eq 0
+        Write-PSCxGateArtifact -Scan $scan -Passed $passed -Breach $breaches -Accept $excused `
             -MaxCyclomatic $MaxCyclomatic -MaxCognitive $MaxCognitive -Baselined $baselined `
-            -Override $policy.Overrides -FileCeiling $fileCeiling -Config ([string]$policy.Config.Display) `
+            -Override $policy.Overrides -Config ([string]$policy.Config.Display) `
             -ReportPath $ReportPath -SarifPath $SarifPath
         if ($MarkdownPath) {
             $gate = [pscustomobject]@{
-                Passed = $passed; Violations = $violations; MaxCyclomatic = $MaxCyclomatic; MaxCognitive = $MaxCognitive
-                Overrides = $policy.Overrides; FileCeiling = $fileCeiling; Config = [string]$policy.Config.Display
-                Accepted = $Accept; Baselined = $baselined
+                Passed = $passed; Breaches = $breaches; MaxCyclomatic = $MaxCyclomatic; MaxCognitive = $MaxCognitive
+                Overrides = $policy.Overrides; Config = [string]$policy.Config.Display
+                Accepted = $excused; Baselined = $baselined
             }
             Write-PSCxMarkdown -Path $MarkdownPath -Scan $scan -Top $MarkdownTop -Gate $gate -Base $compareBase -BaseName $CompareTo
         }

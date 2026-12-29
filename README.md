@@ -599,7 +599,7 @@ if (-not (Test-PSComplexity ./src -Recurse -ChangedDiff $diff)) {
   tree. `-UpdateBaseline` is refused with either parameter.
 - **It says so.** The warning reads `Gated 2 unit(s) owning lines changed in 1 file(s), not the
   whole tree.`, and the JSON report records the hunks under `scope.changedLines`, beside the files
-  in `scope.changedFile`.
+  in `scope.changedFile`. What it lists under `accepted` and `baselined` are only units it gated.
 
 ### A report something else can read
 

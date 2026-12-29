@@ -155,7 +155,7 @@
     },
     "accepted": {
       "type": "array",
-      "description": "Units allowed over a ceiling, each with the argument for it. A report that hides these would report a pass without saying what it excused.",
+      "description": "Units of this run allowed over a ceiling, each with the argument for it. Every one is in `units`: an acceptance for a unit the run did not gate, such as an untouched one in a changed-lines run, is left out. A report that hides these would report a pass without saying what it excused.",
       "items": {
         "type": "object",
         "required": ["file", "unit", "reason"],

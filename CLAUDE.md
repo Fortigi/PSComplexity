@@ -528,6 +528,10 @@ and expensive to rebuild, and because each one has already earned its keep.
   serialiser that reached back into measurement would be deciding what a number MEANS while
   claiming only to write it down.
 
+  So the ceilings a breach is reported against arrive WITH it. `Get-PSCxBreach` in `Policy.ps1` gives
+  each unit over a ceiling the ones its file faced, and the warnings, SARIF, Markdown and the editor
+  rule all print those. An output that looks a ceiling up for itself is a second answer.
+
   This file was deliberately not written earlier. With no interior node a cycle was unreachable
   and an allowlist would have been ceremony. The condition for revisiting was recorded in advance
   -- a module that both exported commands consume, living in its own file -- and `src/Report.ps1`

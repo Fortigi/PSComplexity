@@ -607,6 +607,21 @@ Describe 'per-path ceilings (#164)' {
         $c.Cognitive | Should-Be 16
     }
 
+    It 'gives every breach the ceilings its own file faced' {
+        $a = Unit
+        $b = Unit -File 'src/B.ps1'
+        $found = @(Get-PSCxBreach -Unit @($a, $b) -MaxCyclomatic 15 -MaxCognitive 16 -FileCeiling $script:Loose)
+        $found.Count | Should-Be 2
+        # The unit itself, not a copy: the report writes it as the measurement did.
+        [object]::ReferenceEquals($found[0].Unit, $a) | Should-BeTrue
+        $found[0].MaxCyclomatic | Should-Be 25
+        $found[0].MaxCognitive | Should-Be 35
+        [object]::ReferenceEquals($found[1].Unit, $b) | Should-BeTrue
+        $found[1].MaxCyclomatic | Should-Be 15
+        $found[1].MaxCognitive | Should-Be 16
+        @(Get-PSCxBreach -Unit @() -MaxCyclomatic 15 -MaxCognitive 16 -FileCeiling @{}).Count | Should-Be 0
+    }
+
     It 'calls a unit over only past a ceiling, on either metric' -ForEach @(
         @{ Cyc = 15; Cog = 16; Over = $false }
         @{ Cyc = 16; Cog = 16; Over = $true }
@@ -646,6 +661,31 @@ Describe 'per-path ceilings (#164)' {
         $doc = Get-PSCxBaselineDocument -PathComparison $script:PathCmp -Unit @(Unit) -Accept @() -MaxCyclomatic 15 -MaxCognitive 15 `
             -MetricVersion 1 -SchemaVersion 1 -GeneratedAt ([datetime]'2026-01-02T03:04:05Z') -FileCeiling $script:Loose
         @($doc.units).Count | Should-Be 0
+    }
+}
+
+Describe 'which acceptances a run says it applied (#233)' {
+    It 'keeps those whose unit was gated, in order, and leaves the others out' {
+        $accept = @(
+            [pscustomobject]@{ File = 'src/A.ps1'; Unit = 'Second'; Reason = 'r' }
+            [pscustomobject]@{ File = 'src/A.ps1'; Unit = 'Untouched'; Reason = 'r' }
+            @{ File = 'src/A.ps1'; Unit = 'first'; Reason = 'r' }
+            [pscustomobject]@{ File = 'src/B.ps1'; Unit = 'First'; Reason = 'r' }
+        )
+        $kept = @(Select-PSCxGatedAcceptance -Accept $accept -Unit @((Unit -Name 'First'), (Unit -Name 'Second')) -PathComparison $script:PathCmp)
+        @($kept | ForEach-Object { $_.Unit }) | Should-BeCollection @('Second', 'first')
+        @($kept | ForEach-Object { $_.File }) | Should-BeCollection @('src/A.ps1', 'src/A.ps1')
+    }
+
+    It 'compares file names as the run does' {
+        $accept = @([pscustomobject]@{ File = 'SRC/a.ps1'; Unit = 'Invoke-Thing'; Reason = 'r' })
+        @(Select-PSCxGatedAcceptance -Accept $accept -Unit @(Unit) -PathComparison OrdinalIgnoreCase).Count | Should-Be 1
+        @(Select-PSCxGatedAcceptance -Accept $accept -Unit @(Unit) -PathComparison Ordinal).Count | Should-Be 0
+    }
+
+    It 'gives nothing for no acceptances, and for no gated units' {
+        @(Select-PSCxGatedAcceptance -Accept @() -Unit @(Unit) -PathComparison $script:PathCmp).Count | Should-Be 0
+        @(Select-PSCxGatedAcceptance -Accept @([pscustomobject]@{ File = 'src/A.ps1'; Unit = 'Invoke-Thing' }) -Unit @() -PathComparison $script:PathCmp).Count | Should-Be 0
     }
 }
 
