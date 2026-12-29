@@ -421,7 +421,14 @@ In a copy without `.git`, such as an unpacked zip, the root of the repository is
 looks from the folder it runs in, and from the baseline's own and the ones above it. It takes the folder whose
 path ends as `directory` says, or the only one that holds the baseline's files. When
 two folders can be meant, it refuses the baseline: keep `.git` in the copy, or make an empty folder of that
-name in its root.
+name in its root. With two copies of a package, such as `out/pkg` and `out/copy/pkg`, that root is `out/copy`
+for a baseline of the second one. The gate does not choose the copy that the baseline is in, because a baseline
+can be kept in another folder than the one it was written for, and would then excuse the wrong file.
+
+One case cannot be seen without `.git`. If you copy only the package `pkg`, under another name, and it has a
+folder `pkg` of its own with the same file names in it, the gate takes that inner folder. Nothing in the copy
+says that this is not the folder the baseline was written for. An empty `.git` does not help here, so keep the
+name of the package, or set `directory` in the copy to the new name.
 
 A baseline written before 0.8.1 has no `directory` and keeps working. One first written
 outside a repository has an empty one. The gate then takes the first directory that holds any of its files: the one it runs in, then the baseline's own and the ones above it,
@@ -772,7 +779,8 @@ above:
 
 The same gate runs unchanged on Azure Pipelines; what differs is how the findings are shown.
 [`examples/azure-pipelines.yml`](examples/azure-pipelines.yml) is a complete pipeline with every
-step below.
+step below. It has not been tried in a real Azure DevOps project yet, and neither has publishing the SARIF with
+`Category`.
 
 ```yaml
 - pwsh: |
