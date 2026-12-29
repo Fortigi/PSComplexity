@@ -41,6 +41,11 @@ function Get-PSCxRecordedDirectory {
     $holding = @(Get-PSCxHoldingDirectory -Name @($Document.units | ForEach-Object { [string]$_.file }) -Below $Document.directory `
             -Start $Start -Root $Root -PathComparison $PathComparison)
     $fitting = @($holding | Where-Object { $_.Replace([System.IO.Path]::DirectorySeparatorChar, '/').EndsWith("/$($Document.directory)", $PathComparison) })
+    # Another copy of the package can fit too (#273). A baseline inside one of them was copied with it. In
+    # two, one inside the other, or in none, it does not say which.
+    $separator = [System.IO.Path]::DirectorySeparatorChar
+    $around = @($fitting | Where-Object { "$Start$separator".StartsWith("$_$separator", $PathComparison) })
+    if ($around.Count -eq 1) { return [string]$around }
     return $fitting ? $fitting : $holding
 }
 

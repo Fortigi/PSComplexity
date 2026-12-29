@@ -1,6 +1,6 @@
 @{
     RootModule           = 'PSComplexity.psm1'
-    ModuleVersion        = '0.8.2'
+    ModuleVersion        = '0.8.3'
     GUID                 = '961aa886-4f8e-40c0-9d25-68fd4c52e69f'
     Author               = 'Fortigi'
     CompanyName          = 'Fortigi'
@@ -19,14 +19,11 @@
             Tags         = @('complexity', 'cyclomatic', 'cognitive', 'code-quality', 'ast', 'metrics', 'maintainability', 'lint', 'ci')
             LicenseUri   = 'https://github.com/Fortigi/PSComplexity/blob/main/LICENSE'
             ProjectUri   = 'https://github.com/Fortigi/PSComplexity'
-            ReleaseNotes = 'PSComplexity 0.8.2
+            ReleaseNotes = 'PSComplexity 0.8.3
 
-- A baseline whose recorded directory is gone is refused.
-- In a copy without .git, the directory a baseline records is used too.
-- A changed file on a subst drive with a folder quota is no longer passed over.
-- The warning about dropped baseline entries says where the files were looked up.
+- In a copy without .git, a second copy of the package above it no longer gets the baseline refused.
 
-Full release notes: https://github.com/Fortigi/PSComplexity/releases/tag/v0.8.2'
+Full release notes: https://github.com/Fortigi/PSComplexity/releases/tag/v0.8.3'
         }
     }
 }
