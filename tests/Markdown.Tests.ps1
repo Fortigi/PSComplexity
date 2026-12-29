@@ -137,7 +137,8 @@ Describe 'what the summary says it did not cover' {
 
     It 'names the changed lines of a diff scope instead (#168)' {
         $scan = Scan -ChangedFile @('a.ps1', 'b.ps1') -ChangedLines ([ordered]@{ 'a.ps1' = @(); 'b.ps1' = @() })
-        Get-PSCxMarkdownScopeLine -Scan $scan -Gate $null | Should-BeCollection @('Only the units owning lines changed in 2 file(s) were gated, not the whole tree.')
+        $notes = Get-PSCxMarkdownScopeLine -Scan $scan -Gate $null
+        $notes | Should-BeCollection @('Only the units owning lines changed in 2 file(s) were gated, not the whole tree.')
     }
 }
 

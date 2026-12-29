@@ -124,7 +124,7 @@ reports a plausible near-zero. Measured here both ways on the same suite, the tw
 exactly, because nothing in `tests/` starts a nested run. The setting costs a little speed
 and means a future test that does start one cannot quietly halve the number.
 
-**Pester version split**: the suite is written for and tested against **6.2.0**, which is what
+**Pester version split**: the suite is written for and tested against **6.3.0**, which is what
 `.github/pins.env` sets as `PESTER_VERSION` and what CI and `publish.yml` both run. It uses the
 `Should-Be` assertion family, so it does not run on Pester 5 at all.
 
@@ -140,7 +140,7 @@ gating on it does so from inside their own Pester run, which is not this one.
 `PESTER_COMPAT_VERSIONS`, which is why several other Pesters are installed in CI -- it separates
 "this Pester cannot run OUR suite" from "this module is broken for a Pester 5 consumer".
 
-**The tested range is now the supported range**: one leg per minor from **5.0 to 6.2**, thirteen
+**The tested range is now the supported range**: one leg per minor from **5.0 to 6.3**, fourteen
 in all, about four seconds each. It used to be one version, 5.7.1, and the floor the manifest
 promises had never once been executed.
 
@@ -158,7 +158,7 @@ A rule with one exception is two rules.
 configuration with `New-PesterConfiguration`, so under 5.0.0 the command was missing, PowerShell
 autoloaded a newer Pester by name, and the assemblies collided; the error named versions and never
 mentioned this module. It now invokes through `Invoke-Pester -Path <file> -PassThru`, the oldest
-surface Pester 5 has and identical on every version through 6.2.0 -- which is also what a consumer
+surface Pester 5 has and identical on every version through 6.3.0 -- which is also what a consumer
 writes, so the gate exercises the path it describes.
 
 **A control that THROWS is an environment failure and must be caught as one.** The control exists
@@ -588,7 +588,7 @@ and expensive to rebuild, and because each one has already earned its keep.
   module from inside every supported Pester, and `tools/Test-PSCxPowerShellCompatibility.ps1` proves
   the module loads and computes the same answers on every supported PowerShell.
 
-  **Do not cross them.** The product would be 13 x 6 legs to answer two questions, and it would
+  **Do not cross them.** The product would be 14 x 7 legs to answer two questions, and it would
   confound the second: Pester 6.2.0 does not load on PowerShell 7.0, so a PowerShell leg driven
   through Pester fails the floor for a reason that is not about this module. Nothing in `src/` calls
   a Pester API, which is what makes the direct assertions possible.
@@ -609,7 +609,7 @@ and expensive to rebuild, and because each one has already earned its keep.
   PowerShell 7.0 and 7.1 are built on .NET Core 3.1 and .NET 5 and need libssl 1.1, which a current
   Ubuntu runner does not ship -- they die with "No usable version of libssl was found" before
   executing a line, so on Linux the gate tested 7.2 upward and reported the declared floor as a
-  module failure. The Windows archives are self-contained and all six start.
+  module failure. The Windows archives are self-contained and all of them start.
 
   That was left as 7.0 rather than raised to the oldest version runnable on both, and the reason is
   worth keeping so it is not re-argued: a Linux user on a current distribution will not have 7.0
