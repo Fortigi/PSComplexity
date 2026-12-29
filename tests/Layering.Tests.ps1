@@ -192,6 +192,64 @@ Describe 'the dependency graph in src/' {
 }
 
 Describe 'module state in src/' {
+    BeforeAll {
+        function Test-SharedTarget {
+            # Whether writing to this expression changes a $script: or $global: variable: the
+            # variable itself, or an element or member of it, however deep. The KEY of an index is
+            # only read, so it is not followed.
+            param($Expression)
+            $e = $Expression
+            while ($e) {
+                $e = switch ($e.GetType().Name) {
+                    'VariableExpressionAst' { return $e.VariablePath.IsScript -or $e.VariablePath.IsGlobal }
+                    'ArrayLiteralAst' { return @($e.Elements | Where-Object { Test-SharedTarget $_ }).Count -gt 0 }
+                    'IndexExpressionAst' { $e.Target }
+                    { $_ -in 'MemberExpressionAst', 'InvokeMemberExpressionAst' } { $e.Expression }
+                    { $_ -in 'ConvertExpressionAst', 'AttributedExpressionAst' } { $e.Child }
+                    'ParenExpressionAst' { $e.Pipeline.GetPureExpression() }
+                    default { $null }
+                }
+            }
+            return $false
+        }
+
+        function Test-SharedCommand {
+            # A command that can set a variable by NAME: the *-Variable cmdlets, the variable drive,
+            # and a common parameter such as -OutVariable given a scoped name.
+            param($Command)
+            if ($Command.GetCommandName() -match '^((Set|New|Clear|Remove|Get)-Variable|sv|nv|set|clv|rv|gv)$') { return $true }
+            return @($Command.CommandElements | Where-Object { $_.Extent.Text -match '^["'']?(variable:|\+?(script|global):)' }).Count -gt 0
+        }
+
+        function Get-SharedWrite {
+            # The text of everything inside a function that writes a $script: or $global: variable.
+            #
+            # A method call counts as a write unless it is listed as one that only reads: Add, Clear
+            # and Remove change what they are called on, and a list of those would miss the next one.
+            #
+            # What it cannot see is a write through another name: `$c = $script:X; $c[$k] = 1`
+            # changes the same table, and following a value through variables and calls is more than
+            # reading the tree can do.
+            param($Ast)
+            $readOnly = 'Match', 'Matches'
+            foreach ($f in $Ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) {
+                foreach ($n in $f.FindAll({ $true }, $true)) {
+                    $writes = switch ($n.GetType().Name) {
+                        'AssignmentStatementAst' { Test-SharedTarget $n.Left }
+                        'ForEachStatementAst' { Test-SharedTarget $n.Variable }
+                        'UnaryExpressionAst' { ($n.TokenKind -match '^(Postfix)?(PlusPlus|MinusMinus)$') -and (Test-SharedTarget $n.Child) }
+                        'ConvertExpressionAst' { ($n.Type.TypeName.Name -eq 'ref') -and (Test-SharedTarget $n.Child) }
+                        'InvokeMemberExpressionAst' { ($n.Member.Extent.Text -notin $readOnly) -and (Test-SharedTarget $n.Expression) }
+                        'MemberExpressionAst' { $n.Member.Extent.Text -eq 'PSVariable' }
+                        'CommandAst' { Test-SharedCommand $n }
+                        default { $false }
+                    }
+                    if ($writes) { $n.Extent.Text }
+                }
+            }
+        }
+    }
+
     It 'never reads a $script: variable from the file that did not write it' {
         # Locality: a constant one file writes while another reads leaves neither readable on its
         # own, and it is an edge no call-graph check can see. The another project had two such
@@ -224,23 +282,48 @@ Describe 'module state in src/' {
         # What a function leaves in the module is there for the next file and the next run, and has
         # to be emptied by somebody who remembers. State of one file goes in the object
         # Get-PSCxFileIndex makes; a $script: value is a constant.
-        $written = {
-            param($Ast)
-            foreach ($a in $Ast.FindAll({ $args[0] -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true)) {
-                $inFunction = $false
-                for ($p = $a.Parent; $p; $p = $p.Parent) {
-                    if ($p -is [System.Management.Automation.Language.FunctionDefinitionAst]) { $inFunction = $true }
-                }
-                # The variable itself, an element of it, or a member of it.
-                if ($inFunction -and $a.Left.Extent.Text -match '^(\[[^\]]+\]\s*)?\$script:') { $a.Left.Extent.Text }
-            }
-        }
-        # It can find one, and tells a write from a constant and from a read.
-        $planted = [System.Management.Automation.Language.Parser]::ParseInput(
-            '$script:A = 1; function F { $script:B[$k] = $script:A; $x = $script:A }', [ref]$null, [ref]$null)
-        (@(& $written $planted) -join '; ') | Should-Be '$script:B[$k]'
         $asts = Get-SrcAst
-        (@(foreach ($name in $asts.Keys) { & $written $asts[$name] | ForEach-Object { "$name writes $_" } }) -join '; ') | Should-Be ''
+        (@(foreach ($name in $asts.Keys) { Get-SharedWrite $asts[$name] | ForEach-Object { "$name writes $_" } }) -join '; ') | Should-Be ''
+    }
+
+    It 'is caught when a function writes it as <Code>' -ForEach @(
+        @{ Code = '$script:X = 1' }
+        @{ Code = '${script:X} = 1' }
+        @{ Code = '$global:X = 1' }
+        @{ Code = '[int]$script:X = 1' }
+        @{ Code = '$a, $script:X = 1, 2' }
+        @{ Code = '$script:X += 1' }
+        @{ Code = '$script:X ??= 1' }
+        @{ Code = '$script:X[$k] = 1' }
+        @{ Code = '$script:X.Count = 1' }
+        @{ Code = '$script:X.Deep[0].Name = 1' }
+        @{ Code = '($script:X).Name = 1' }
+        @{ Code = '$script:X++' }
+        @{ Code = '--$script:X' }
+        @{ Code = '$script:X[$k]++' }
+        @{ Code = '$script:X.Add($k, 1)' }
+        @{ Code = '$script:X[$k].Add(1)' }
+        @{ Code = '$t.TryGetValue($k, [ref]$script:X)' }
+        @{ Code = 'foreach ($script:X in 1) { }' }
+        @{ Code = 'Set-Variable -Name X -Value 1 -Scope Script' }
+        @{ Code = 'New-Variable X 1 -Scope 1' }
+        @{ Code = 'sv X 1 -Scope Script' }
+        @{ Code = 'Set-Item variable:script:X 1' }
+        @{ Code = 'Get-Item . -OutVariable script:X' }
+        @{ Code = 'Get-Item . -OutVariable +global:X' }
+        @{ Code = '$ExecutionContext.SessionState.PSVariable.Set("script:X", 1)' }
+    ) {
+        $tree = [System.Management.Automation.Language.Parser]::ParseInput("function F { $Code }", [ref]$null, [ref]$null)
+        @(Get-SharedWrite $tree).Count | Should-BeGreaterThan 0
+    }
+
+    It 'is left alone when it is <Name>' -ForEach @(
+        @{ Name = 'set outside a function'; Code = '$script:X = @{}; $script:X[1] = 2; $script:X.Add(3, 4)' }
+        @{ Name = 'read, indexed or matched with'; Code = 'function F { $a = $script:X; $a = $script:X[$k].Name; $script:X.Match($t) }' }
+        @{ Name = 'the key of a local table'; Code = 'function F { $a[$script:X] = 1; $a[$script:X]++; $a.Add($script:X) }' }
+    ) {
+        $tree = [System.Management.Automation.Language.Parser]::ParseInput($Code, [ref]$null, [ref]$null)
+        (@(Get-SharedWrite $tree) -join '; ') | Should-Be ''
     }
 }
 
