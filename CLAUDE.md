@@ -582,13 +582,6 @@ and expensive to rebuild, and because each one has already earned its keep.
   both repos, and declining a rule becomes a deletion somebody has to argue for in a diff rather than
   a silence.
 
-- **`tools/shared/` is the same folder, byte for byte, in this repository and in PSMutant.** Change a
-  file there in both, with one pull request each. The names in it start with `Gate` and belong to
-  neither module, and nothing in it calls a function from outside the folder. `ReleaseDecisions.ps1`
-  loads it, except the two files that only one script needs. The weekly `pin-freshness.yml` compares
-  the two folders with `tools/Compare-PSCxSharedTool.ps1` and opens an issue when they differ. A
-  function that has to differ moves out of the folder; one that is only alike never goes in.
-
   It reads **comment-stripped** text, which is not fussiness: a workflow can spend six lines of
   prose on `Invoke-ScriptAnalyzer` explaining why it does *not* call it, and a grep reads that as
   an inline lint gate. It is text rather than parsed YAML because PowerShell ships no
@@ -597,6 +590,13 @@ and expensive to rebuild, and because each one has already earned its keep.
   The rule set found a real gap on its first run: a `publish.yml` ran the suite with the classic
   `Should` syntax still legal while the matching `ci.yml` forbade it -- a publish-time gate weaker
   than the merge gate, which is the direction that matters.
+
+- **`tools/shared/` is the same folder, byte for byte, in this repository and in PSMutant.** Change a
+  file there in both, with one pull request each. The names in it start with `Gate` and belong to
+  neither module, and nothing in it calls a function from outside the folder. `ReleaseDecisions.ps1`
+  loads it, except the two files that only one script needs. The weekly `pin-freshness.yml` compares
+  the two folders with `tools/Compare-PSCxSharedTool.ps1` and opens an issue when they differ. A
+  function that has to differ moves out of the folder; one that is only alike never goes in.
 
 - **A declared floor is exercised, or it is not a floor.** Two of them here, and they are separate
   gates on purpose: `tools/Test-PSCxPesterCompatibility.ps1` proves a consumer can gate on this
