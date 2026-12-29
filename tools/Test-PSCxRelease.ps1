@@ -75,7 +75,7 @@ if ($CheckGallery) {
             "$moduleVersion has already shipped. Refusing rather than assuming it has not.")
     }
     $published = @(Find-Module PSComplexity -RequiredVersion $moduleVersion -ErrorAction SilentlyContinue).Count -gt 0
-    $stale = Get-PSCxStaleVersionFault -ModuleVersion $moduleVersion -IsPublished $published `
+    $stale = Get-GateStaleVersionFault -ModuleVersion $moduleVersion -IsPublished $published `
         -HasUnreleasedContent (Test-PSCxHasUnreleasedContent -Lines $lines)
     if ($stale) { $faults.Add($stale) }
 }

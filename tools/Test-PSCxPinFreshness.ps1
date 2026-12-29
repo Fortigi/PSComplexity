@@ -37,7 +37,7 @@ $watched = [ordered]@{
 
 $faults = [System.Collections.Generic.List[string]]::new()
 foreach ($name in $watched.Keys) {
-    $pinned = Get-PSCxPinValue -Line $pins -Name $watched[$name]
+    $pinned = Get-GatePinValue -Line $pins -Name $watched[$name]
     $latest = ''
     try {
         $found = Find-Module -Name $name -ErrorAction Stop
@@ -60,8 +60,8 @@ $lists = @(
     @{ Name = 'PowerShell'; Key = 'PS_COMPAT_VERSIONS'; ExemptKey = 'PS_COMPAT_EXEMPT_MINORS'; Source = 'github' }
 )
 foreach ($list in $lists) {
-    $ours = @((Get-PSCxPinValue -Line $pins -Name $list.Key) -split ' ' | Where-Object { $_ })
-    $exempt = @((Get-PSCxPinValue -Line $pins -Name $list.ExemptKey) -split ' ' | Where-Object { $_ })
+    $ours = @((Get-GatePinValue -Line $pins -Name $list.Key) -split ' ' | Where-Object { $_ })
+    $exempt = @((Get-GatePinValue -Line $pins -Name $list.ExemptKey) -split ' ' | Where-Object { $_ })
     $available = @()
     try {
         if ($list.Source -eq 'gallery') {
@@ -99,7 +99,7 @@ foreach ($list in $lists) {
         # Left empty on purpose, exactly as above: the decision reports "could not look" itself.
         Write-Verbose "Version lookup failed for $($list.Name): $($_.Exception.Message)"
     }
-    foreach ($f in (Get-PSCxVersionListFault -Name $list.Name -Ours $ours -Available $available -ExemptMinor $exempt)) {
+    foreach ($f in (Get-GateVersionListFault -Name $list.Name -Ours $ours -Available $available -ExemptMinor $exempt)) {
         $faults.Add($f)
     }
 }

@@ -97,19 +97,19 @@ Describe 'Get-PSCxMutationPartConfig' {
     }
 }
 
-Describe 'Get-PSCxMutationPartFault' {
+Describe 'Get-GateMutationPartFault' {
     It 'accepts a part of a complete run' {
-        Should-BeNull -Actual (Get-PSCxMutationPartFault -Requested 'b' -Of 2 -Name 'a', 'b')
+        Should-BeNull -Actual (Get-GateMutationPartFault -Requested 'b' -Of 2 -Name 'a', 'b')
     }
 
     It 'refuses a run with too few parts or too many, whichever part asks' {
         foreach ($of in 1, 3) {
-            Get-PSCxMutationPartFault -Requested 'b' -Of $of -Name 'a', 'b' | Should-BeLikeString "The workflow runs $of part(s)*there are 2*"
+            Get-GateMutationPartFault -Requested 'b' -Of $of -Name 'a', 'b' | Should-BeLikeString "The workflow runs $of part(s)*there are 2*"
         }
     }
 
     It 'refuses a part that does not exist' {
-        Get-PSCxMutationPartFault -Requested 'c' -Of 2 -Name 'a', 'b' | Should-BeLikeString "There is no part 'c'*"
+        Get-GateMutationPartFault -Requested 'c' -Of 2 -Name 'a', 'b' | Should-BeLikeString "There is no part 'c'*"
     }
 }
 

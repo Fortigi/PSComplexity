@@ -4,6 +4,10 @@
 # failure is asymmetric: a stale pin never breaks the build, it just quietly stops protecting
 # you. The PSMutant pin sat at 0.1.0 across two majors -- one of which fixed a bug that scored
 # EVERY mutant killed -- and CI was green throughout. It was found by reading the file.
+#
+# Also compares tools/shared with the same folder in PSMutant. Each repository's own checks pass on
+# its own copy, so only a comparison sees them drift apart. It runs here and not in PSMutant as well,
+# which would file every difference twice.
 name: Pin freshness
 
 on:
@@ -45,29 +49,65 @@ jobs:
           $body        >> $env:GITHUB_OUTPUT
           "EOF"        >> $env:GITHUB_OUTPUT
 
-      - name: Open or update the tracking issue
-        if: steps.check.outputs.body != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BODY: ${{ steps.check.outputs.body }}
+      # !cancelled() here and below: the two checks have nothing to do with each other, so one that
+      # fails must not hide what the other found. The job still fails, and the job below reports it.
+      - name: Check out PSMutant
+        if: ${{ !cancelled() }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Fortigi/PSMutant
+          path: psmutant
+          persist-credentials: false
+
+      - name: Compare the shared check scripts with PSMutant's
+        if: ${{ !cancelled() }}
+        id: shared
         shell: pwsh
         run: |
-          # One issue, reopened and rewritten, rather than a new one every week -- a watcher
+          $faults = @(./tools/Compare-PSCxSharedTool.ps1 -OtherRoot ./psmutant)
+          if ($faults.Count -eq 0) { Write-Host 'tools/shared is the same in both repositories.'; return }
+          $faults | ForEach-Object { Write-Host "DIFFERS: $_" }
+          $body = "The folder tools/shared has to be the same in PSComplexity and PSMutant, and it is not.`n`n" +
+                  (($faults | ForEach-Object { "- $_" }) -join "`n") +
+                  "`n`nDecide which copy is right and make the other one the same. A function that has to " +
+                  "differ moves out of the folder, in both. Close this once the folders are the same."
+          "body<<EOF"  >> $env:GITHUB_OUTPUT
+          $body        >> $env:GITHUB_OUTPUT
+          "EOF"        >> $env:GITHUB_OUTPUT
+
+      - name: Open or update the tracking issues
+        if: ${{ !cancelled() && (steps.check.outputs.body != '' || steps.shared.outputs.body != '') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PINS_BODY: ${{ steps.check.outputs.body }}
+          SHARED_BODY: ${{ steps.shared.outputs.body }}
+        shell: pwsh
+        run: |
+          # One issue per check, reopened and rewritten, rather than a new one every week -- a watcher
           # that files duplicates gets muted, which is the same outcome as not watching.
           #
           # A failed gh call has to fail this step: carrying on files a duplicate or leaves the old text
           # in place, and the run still counts as a success.
           $PSNativeCommandUseErrorActionPreference = $true
-          $title = 'Pinned dependencies have moved on'
-          $existing = gh issue list --state all --search "$title in:title" --json number,state --limit 1 | ConvertFrom-Json
-          if ($existing) {
-            gh issue edit $existing[0].number --body $env:BODY
-            if ($existing[0].state -eq 'CLOSED') { gh issue reopen $existing[0].number }
+          $found = [ordered]@{
+            'Pinned dependencies have moved on'         = $env:PINS_BODY
+            'Shared check scripts differ from PSMutant' = $env:SHARED_BODY
           }
-          else { gh issue create --title $title --body $env:BODY }
+          foreach ($title in $found.Keys) {
+            $body = $found[$title]
+            if (-not $body) { continue }
+            # The search matches words, not titles, so only an exact title counts.
+            $existing = gh issue list --state all --search "$title in:title" --json number,state,title --limit 100 |
+              ConvertFrom-Json | Where-Object { $_.title -eq $title } | Select-Object -First 1
+            if ($existing) {
+              gh issue edit $existing.number --body $body
+              if ($existing.state -eq 'CLOSED') { gh issue reopen $existing.number }
+            }
+            else { gh issue create --title $title --body $body }
+          }
 
-  # The issue above says a pin is stale. This one says nobody looked: a run that failed files
-  # nothing, and that is indistinguishable from every pin being current. A separate job rather than
+  # The issues above say what a check found. This one says nobody looked: a check that failed files
+  # nothing, and that is indistinguishable from one that found nothing. A separate job rather than
   # a last step, so that it also runs when the check could not start or ran out of time.
   report-failure:
     needs: check
@@ -88,9 +128,9 @@ jobs:
           # Without this a failed lookup reads as "no such issue" and files a duplicate.
           $PSNativeCommandUseErrorActionPreference = $true
           $title = 'Pin freshness check is failing'
-          $body = "The scheduled pin check did not finish, so nothing is watching the pinned " +
-                  "dependencies: $env:RUN_URL`n`nUntil it passes again, the absence of a stale-pin " +
-                  "issue says nothing about whether the pins are current. Close this once a run succeeds."
+          $body = "The weekly check of the pinned dependencies and of tools/shared did not finish: " +
+                  "$env:RUN_URL`n`nUntil it passes again, the absence of an issue about either says " +
+                  "nothing about whether they are in order. Close this once a run succeeds."
           # The search matches words, not titles, and the match gets its body overwritten -- so only
           # an exact title counts.
           $existing = gh issue list --state all --search "$title in:title" --json number,state,title --limit 100 |

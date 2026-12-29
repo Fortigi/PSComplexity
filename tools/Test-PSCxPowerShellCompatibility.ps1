@@ -313,7 +313,7 @@ if (-not $Version) {
     $fromEnv = $env:PS_COMPAT_VERSIONS
     if (-not $fromEnv) {
         $pins = Join-Path -Path (Split-Path -Parent $PSScriptRoot) -ChildPath '.github/pins.env'
-        $fromEnv = Get-PSCxPinValue -Line (Get-Content -LiteralPath $pins) -Name 'PS_COMPAT_VERSIONS'
+        $fromEnv = Get-GatePinValue -Line (Get-Content -LiteralPath $pins) -Name 'PS_COMPAT_VERSIONS'
     }
     $Version = @($fromEnv -split ' ' | Where-Object { $_ })
     if (-not $Version) {
@@ -322,7 +322,7 @@ if (-not $Version) {
 }
 $estate = $env:PESTER_VERSION
 if (-not $estate) {
-    $estate = Get-PSCxPinValue -Name 'PESTER_VERSION' -Line (Get-Content -LiteralPath (Join-Path -Path (Split-Path -Parent $PSScriptRoot) -ChildPath '.github/pins.env'))
+    $estate = Get-GatePinValue -Name 'PESTER_VERSION' -Line (Get-Content -LiteralPath (Join-Path -Path (Split-Path -Parent $PSScriptRoot) -ChildPath '.github/pins.env'))
 }
 $installed = @(Get-Module Pester -ListAvailable | Where-Object Version -eq $estate)[0]
 if (-not $installed) { throw "Pester $estate is not installed, and the suite runs on it." }
