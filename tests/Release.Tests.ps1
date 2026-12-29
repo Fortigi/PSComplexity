@@ -61,7 +61,7 @@ Describe 'Get-PSCxConsumerNotes' {
     }
 }
 
-Describe 'Get-PSCxReleaseHeadline' {
+Describe 'Get-GateReleaseHeadline' {
     It 'takes the bold opening of each entry, as plain text' {
         $notes = @(
             '**`-Detailed` reports lines', 'of code.** Then the detail, with **emphasis** inside.'
@@ -70,13 +70,13 @@ Describe 'Get-PSCxReleaseHeadline' {
             '   '
             '**A [linked](https://x/y) thing.** More.'
         ) -join "`n"
-        Get-PSCxReleaseHeadline -Notes $notes | Should-BeCollection @('-Detailed reports lines of code.', 'A linked thing.')
+        Get-GateReleaseHeadline -Notes $notes | Should-BeCollection @('-Detailed reports lines of code.', 'A linked thing.')
     }
     It 'reads a block checked out with CRLF line endings the same way' {
-        Get-PSCxReleaseHeadline -Notes "**One.** a`r`n`r`n**Two.** b" | Should-BeCollection @('One.', 'Two.')
+        Get-GateReleaseHeadline -Notes "**One.** a`r`n`r`n**Two.** b" | Should-BeCollection @('One.', 'Two.')
     }
     It 'returns an empty list for a block with no bold opening' {
-        @(Get-PSCxReleaseHeadline -Notes "plain`n`ntext").Count | Should-Be 0
+        @(Get-GateReleaseHeadline -Notes "plain`n`ntext").Count | Should-Be 0
     }
 }
 
@@ -118,7 +118,7 @@ Describe 'the real CHANGELOG, as the gallery will see it' {
     }
 
     It 'gives the gallery a headline for every entry, with no Markdown left in it' {
-        $h = @(Get-PSCxReleaseHeadline -Notes $script:RealConsumer)
+        $h = @(Get-GateReleaseHeadline -Notes $script:RealConsumer)
         $h.Count | Should-Be @([regex]::Matches($script:RealConsumer, '(?m)^\*\*')).Count
         ($h -join ' ') | Should-NotMatchString '[*`]'
     }
@@ -235,7 +235,7 @@ Describe 'Get-PSCxReleaseFault' {
     }
 }
 
-Describe 'Get-PSCxPinValue' {
+Describe 'Get-GatePinValue' {
     BeforeAll {
         $script:Pins = @(
             '# a comment'
@@ -248,45 +248,45 @@ Describe 'Get-PSCxPinValue' {
     }
 
     It 'reads a simple value' {
-        Get-PSCxPinValue -Line $script:Pins -Name 'PSSA_VERSION' | Should-Be '1.25.0'
+        Get-GatePinValue -Line $script:Pins -Name 'PSSA_VERSION' | Should-Be '1.25.0'
     }
     It 'keeps a value containing spaces, because PSSA_PATHS is a list' {
-        Get-PSCxPinValue -Line $script:Pins -Name 'PSSA_PATHS' | Should-Be './src ./tests ./tools'
+        Get-GatePinValue -Line $script:Pins -Name 'PSSA_PATHS' | Should-Be './src ./tests ./tools'
     }
     It 'splits on the FIRST equals only' {
         # A value may legitimately contain one. Splitting on all of them silently truncates.
-        Get-PSCxPinValue -Line $script:Pins -Name 'ODD' | Should-Be 'a=b'
+        Get-GatePinValue -Line $script:Pins -Name 'ODD' | Should-Be 'a=b'
     }
     It 'ignores a commented-out key rather than reading it' {
         # Paired with the first test: the same key appears commented below, and reading it
         # would pin the analyzer to a version nobody chose.
-        Get-PSCxPinValue -Line $script:Pins -Name 'PSSA_VERSION' | Should-Be '1.25.0'
+        Get-GatePinValue -Line $script:Pins -Name 'PSSA_VERSION' | Should-Be '1.25.0'
     }
     It 'matches the key in full' {
         # PSSA_VERSION must not answer for PSSA, or a prefix silently wins.
-        Get-PSCxPinValue -Line $script:Pins -Name 'PSSA' | Should-BeNull
+        Get-GatePinValue -Line $script:Pins -Name 'PSSA' | Should-BeNull
     }
     It 'returns null for a key that is not there' {
         # The caller turns this into an error. If it returned an empty string instead, the
         # analyzer gate would scan nothing and pass.
-        Get-PSCxPinValue -Line $script:Pins -Name 'NOPE' | Should-BeNull
+        Get-GatePinValue -Line $script:Pins -Name 'NOPE' | Should-BeNull
     }
     It 'survives a file of only blank lines and comments' {
-        Get-PSCxPinValue -Line @('', '# x', '   ') -Name 'ANY' | Should-BeNull
+        Get-GatePinValue -Line @('', '# x', '   ') -Name 'ANY' | Should-BeNull
     }
 }
 
-Describe 'Get-PSCxExemptHostFault' {
+Describe 'Get-GateExemptHostFault' {
     It 'accepts an exemption that names the host minor, whatever its patch' {
         # Patch is deliberately ignored: the runner image takes 7.6.1 without anyone deciding it,
         # and a check that failed on that would be muted within a week.
-        @(Get-PSCxExemptHostFault -ExemptMinor @('7.6') -HostVersion '7.6.1').Count | Should-Be 0
+        @(Get-GateExemptHostFault -ExemptMinor @('7.6') -HostVersion '7.6.1').Count | Should-Be 0
     }
 
     It 'reports an exemption the host has moved past, naming both minors and the fix' {
         # The failure this exists for: the runner moves to 7.7, and 7.6 keeps its exemption while
         # nothing runs it any more.
-        $f = @(Get-PSCxExemptHostFault -ExemptMinor @('7.6') -HostVersion '7.7.0')
+        $f = @(Get-GateExemptHostFault -ExemptMinor @('7.6') -HostVersion '7.7.0')
         $f.Count | Should-Be 1
         $f[0] | Should-BeLikeString 'EXEMPTION: PowerShell 7.6 is exempted*this host runs 7.7.0.*'
         $f[0] | Should-BeLikeString '*Move 7.6 into PS_COMPAT_VERSIONS as a downloaded leg, and exempt 7.7 instead.'
@@ -294,20 +294,20 @@ Describe 'Get-PSCxExemptHostFault' {
 
     It 'compares the minor, not the major alone' {
         # 7.6 against a 7.60 host would pass a major-only or a prefix comparison.
-        @(Get-PSCxExemptHostFault -ExemptMinor @('7.6') -HostVersion '7.60.0').Count | Should-Be 1
+        @(Get-GateExemptHostFault -ExemptMinor @('7.6') -HostVersion '7.60.0').Count | Should-Be 1
     }
 
     It 'judges each exemption on its own' {
-        $f = @(Get-PSCxExemptHostFault -ExemptMinor @('7.5', '7.6', '7.4') -HostVersion '7.6.0')
+        $f = @(Get-GateExemptHostFault -ExemptMinor @('7.5', '7.6', '7.4') -HostVersion '7.6.0')
         ($f | ForEach-Object { $_.Split(' ')[2] }) -join ',' | Should-Be '7.5,7.4'
     }
 
     It 'has nothing to say about an empty exemption list' {
-        @(Get-PSCxExemptHostFault -ExemptMinor @() -HostVersion '7.6.0').Count | Should-Be 0
+        @(Get-GateExemptHostFault -ExemptMinor @() -HostVersion '7.6.0').Count | Should-Be 0
     }
 }
 
-Describe 'Get-PSCxVersionListFault' {
+Describe 'Get-GateVersionListFault' {
     BeforeAll {
         # One shape reused: three legs at 5.0/5.1/6.0, and a feed that has more.
         $script:ours = @('5.0.4', '5.1.1', '6.0.1')
@@ -317,21 +317,21 @@ Describe 'Get-PSCxVersionListFault' {
     It 'says nothing when every leg is the newest patch of its minor' {
         # The kept case. Without it every assertion below would pass against a function that
         # returned a fault for everything.
-        @(Get-PSCxVersionListFault -Name 'X' -Ours $script:ours -Available $script:feed).Count | Should-Be 0
+        @(Get-GateVersionListFault -Name 'X' -Ours $script:ours -Available $script:feed).Count | Should-Be 0
     }
 
     It 'reports a leg that is no longer the newest patch of its minor' {
-        (Get-PSCxVersionListFault -Name 'X' -Ours @('5.0.1', '5.1.1', '6.0.1') -Available $script:feed) -join ' ' |
+        (Get-GateVersionListFault -Name 'X' -Ours @('5.0.1', '5.1.1', '6.0.1') -Available $script:feed) -join ' ' |
             Should-BeLikeString '*PATCH: X leg 5.0.1 is superseded by 5.0.4*'
     }
 
     It 'reports a released minor that no leg covers' {
-        (Get-PSCxVersionListFault -Name 'X' -Ours @('5.0.4', '6.0.1') -Available $script:feed) -join ' ' |
+        (Get-GateVersionListFault -Name 'X' -Ours @('5.0.4', '6.0.1') -Available $script:feed) -join ' ' |
             Should-BeLikeString '*MINOR: X 5.1 has been released*'
     }
 
     It 'reports a whole major that nothing tests' {
-        (Get-PSCxVersionListFault -Name 'X' -Ours @('5.0.4', '5.1.1') -Available $script:feed) -join ' ' |
+        (Get-GateVersionListFault -Name 'X' -Ours @('5.0.4', '5.1.1') -Available $script:feed) -join ' ' |
             Should-BeLikeString '*MAJOR: X 6.x exists*'
     }
 
@@ -339,17 +339,17 @@ Describe 'Get-PSCxVersionListFault' {
         # The floor. The feed holds 4.9.0 and the promise starts at 5.0 -- reporting it would be a
         # gap in a range the module never claimed, and the first run of this check did exactly that
         # for two whole Pester majors.
-        (Get-PSCxVersionListFault -Name 'X' -Ours $script:ours -Available $script:feed) -join ' ' |
+        (Get-GateVersionListFault -Name 'X' -Ours $script:ours -Available $script:feed) -join ' ' |
             Should-NotBeLikeString '*4.9*'
     }
 
     It 'honours an exemption for a minor nobody covers' {
-        @(Get-PSCxVersionListFault -Name 'X' -Ours @('5.0.4', '6.0.1') -Available $script:feed -ExemptMinor @('5.1')).Count |
+        @(Get-GateVersionListFault -Name 'X' -Ours @('5.0.4', '6.0.1') -Available $script:feed -ExemptMinor @('5.1')).Count |
             Should-Be 0
     }
 
     It 'refuses an exemption for a version that was never released' {
-        (Get-PSCxVersionListFault -Name 'X' -Ours $script:ours -Available $script:feed -ExemptMinor @('9.9')) -join ' ' |
+        (Get-GateVersionListFault -Name 'X' -Ours $script:ours -Available $script:feed -ExemptMinor @('9.9')) -join ' ' |
             Should-BeLikeString '*EXEMPTION: X 9.9 is exempted but has never been released*'
     }
 
@@ -357,24 +357,24 @@ Describe 'Get-PSCxVersionListFault' {
         # Both halves of a contradiction are faults, because either one alone is a lie about the
         # list: an exemption that is also tested has stopped describing anything, exactly like a
         # stale equivalence declaration.
-        (Get-PSCxVersionListFault -Name 'X' -Ours $script:ours -Available $script:feed -ExemptMinor @('5.1')) -join ' ' |
+        (Get-GateVersionListFault -Name 'X' -Ours $script:ours -Available $script:feed -ExemptMinor @('5.1')) -join ' ' |
             Should-BeLikeString '*exempted and also covered by a leg*'
     }
 
     It 'reports an unreachable feed rather than reading silence as good news' {
-        (Get-PSCxVersionListFault -Name 'X' -Ours $script:ours -Available @()) -join ' ' |
+        (Get-GateVersionListFault -Name 'X' -Ours $script:ours -Available @()) -join ' ' |
             Should-BeLikeString '*could not be checked*'
     }
 
     It 'reports an empty list rather than passing over nothing' {
-        (Get-PSCxVersionListFault -Name 'X' -Ours @() -Available $script:feed) -join ' ' |
+        (Get-GateVersionListFault -Name 'X' -Ours @() -Available $script:feed) -join ' ' |
             Should-BeLikeString '*no compatibility versions pinned*'
     }
 
     It 'survives a prerelease string in the feed' {
         # A gallery feed answers with things like 6.2.0-beta1, which [version] refuses outright. One
         # such entry must not fail the whole check -- and its MINOR still counts as released.
-        (Get-PSCxVersionListFault -Name 'X' -Ours $script:ours -Available ($script:feed + '6.2.0-beta1')) -join ' ' |
+        (Get-GateVersionListFault -Name 'X' -Ours $script:ours -Available ($script:feed + '6.2.0-beta1')) -join ' ' |
             Should-BeLikeString '*MINOR: X 6.2*'
     }
 }
@@ -386,7 +386,7 @@ Describe 'the pins file itself' {
         $pins = Get-Content (Join-Path (Split-Path -Parent $PSScriptRoot) '.github/pins.env')
         foreach ($k in 'PESTER_VERSION', 'PESTER_COMPAT_VERSIONS', 'PESTER_COMPAT_EXEMPT_MINORS', 'PSSA_VERSION',
             'PS_COMPAT_VERSIONS', 'PS_COMPAT_EXEMPT_MINORS', 'PSMUTANT_VERSION', 'CONVERTTOSARIF_VERSION', 'PSSA_PATHS') {
-            Get-PSCxPinValue -Line $pins -Name $k | Should-NotBeNull -Because "pins.env must define $k"
+            Get-GatePinValue -Line $pins -Name $k | Should-NotBeNull -Because "pins.env must define $k"
         }
     }
     It 'lists a compatibility version for every supported Pester minor' {
@@ -397,7 +397,7 @@ Describe 'the pins file itself' {
         # Minors, not the exact patches: a patch may be superseded and the pin bumped, but a whole
         # minor disappearing means a range nobody tests any more.
         $pins = Get-Content (Join-Path (Split-Path -Parent $PSScriptRoot) '.github/pins.env')
-        $versions = @((Get-PSCxPinValue -Line $pins -Name 'PESTER_COMPAT_VERSIONS') -split ' ' | Where-Object { $_ })
+        $versions = @((Get-GatePinValue -Line $pins -Name 'PESTER_COMPAT_VERSIONS') -split ' ' | Where-Object { $_ })
         $minors = @($versions | ForEach-Object { $v = [version]$_; "$($v.Major).$($v.Minor)" })
 
         # No exact-version assertion here, deliberately. Every leg is the newest patch of its minor,
@@ -416,7 +416,7 @@ Describe 'the pins file itself' {
         # The floor itself must be covered by its own minor, and the ceiling is open on purpose:
         # the runners' PowerShell is newer than anything listed and the ordinary suite covers it.
         $pins = Get-Content (Join-Path (Split-Path -Parent $PSScriptRoot) '.github/pins.env')
-        $versions = @((Get-PSCxPinValue -Line $pins -Name 'PS_COMPAT_VERSIONS') -split ' ' | Where-Object { $_ })
+        $versions = @((Get-GatePinValue -Line $pins -Name 'PS_COMPAT_VERSIONS') -split ' ' | Where-Object { $_ })
         $minors = @($versions | ForEach-Object { $v = [version]$_; "$($v.Major).$($v.Minor)" })
 
         $manifest = Import-PowerShellDataFile (Join-Path (Split-Path -Parent $PSScriptRoot) 'PSComplexity.psd1')
@@ -433,8 +433,8 @@ Describe 'the pins file itself' {
         # after the runner image moves fails here, naming the cause, instead of the old minor
         # losing all coverage while the weekly watcher stays quiet.
         $pins = Get-Content (Join-Path (Split-Path -Parent $PSScriptRoot) '.github/pins.env')
-        $exempt = @((Get-PSCxPinValue -Line $pins -Name 'PS_COMPAT_EXEMPT_MINORS') -split ' ' | Where-Object { $_ })
-        $faults = @(Get-PSCxExemptHostFault -ExemptMinor $exempt -HostVersion $PSVersionTable.PSVersion)
+        $exempt = @((Get-GatePinValue -Line $pins -Name 'PS_COMPAT_EXEMPT_MINORS') -split ' ' | Where-Object { $_ })
+        $faults = @(Get-GateExemptHostFault -ExemptMinor $exempt -HostVersion $PSVersionTable.PSVersion)
         $faults -join [Environment]::NewLine | Should-Be '' -Because "this host runs PowerShell $($PSVersionTable.PSVersion)"
     }
     It 'states in CLAUDE.md the Pester pins the pins file actually names' {
@@ -448,8 +448,8 @@ Describe 'the pins file itself' {
         $root = Split-Path -Parent $PSScriptRoot
         $pins = Get-Content (Join-Path $root '.github/pins.env')
         $claude = Get-Content -LiteralPath (Join-Path $root 'CLAUDE.md') -Raw
-        $estate = Get-PSCxPinValue -Line $pins -Name 'PESTER_VERSION'
-        $legs = @((Get-PSCxPinValue -Line $pins -Name 'PESTER_COMPAT_VERSIONS') -split ' ' | Where-Object { $_ } |
+        $estate = Get-GatePinValue -Line $pins -Name 'PESTER_VERSION'
+        $legs = @((Get-GatePinValue -Line $pins -Name 'PESTER_COMPAT_VERSIONS') -split ' ' | Where-Object { $_ } |
                 ForEach-Object { [version]$_ } | Sort-Object)
         $minor = { param($v) "$($v.Major).$($v.Minor)" }
         $words = @('zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten',
@@ -478,8 +478,8 @@ Describe 'the pins file itself' {
         # because the watcher reads both: a rule asserted for one of them is how the two came to
         # differ without anybody deciding they should.
         $pins = Get-Content (Join-Path (Split-Path -Parent $PSScriptRoot) '.github/pins.env')
-        $exempt = @((Get-PSCxPinValue -Line $pins -Name $ExemptKey) -split ' ' | Where-Object { $_ })
-        $minors = @((Get-PSCxPinValue -Line $pins -Name $ListKey) -split ' ' | Where-Object { $_ } |
+        $exempt = @((Get-GatePinValue -Line $pins -Name $ExemptKey) -split ' ' | Where-Object { $_ })
+        $minors = @((Get-GatePinValue -Line $pins -Name $ListKey) -split ' ' | Where-Object { $_ } |
                 ForEach-Object { $v = [version]$_; "$($v.Major).$($v.Minor)" })
         $minors.Count | Should-BeGreaterThan 0 -Because "$ListKey must hold legs, or there is nothing to compare an exemption with"
         foreach ($e in $exempt) {
@@ -492,27 +492,27 @@ Describe 'the pins file itself' {
         # but only because it checks; this catches it a step earlier.
         $root = Split-Path -Parent $PSScriptRoot
         $pins = Get-Content (Join-Path $root '.github/pins.env')
-        foreach ($p in (Get-PSCxPinValue -Line $pins -Name 'PSSA_PATHS') -split ' ') {
+        foreach ($p in (Get-GatePinValue -Line $pins -Name 'PSSA_PATHS') -split ' ') {
             Test-Path (Join-Path $root $p) | Should-BeTrue -Because "PSSA_PATHS names $p"
         }
     }
 }
 
-Describe 'Get-PSCxLintFault' {
+Describe 'Get-GateLintFault' {
     It 'passes a run that found nothing' {
-        Should-BeNull -Actual (Get-PSCxLintFault -FindingCount 0)
+        Should-BeNull -Actual (Get-GateLintFault -FindingCount 0)
     }
 
     It 'fails on a single finding' {
         # One, not many. No -Severity filter reaches the analyzer and rules are excluded by name
         # with a reason, so anything reported at all is a rule somebody decided to keep -- a gate
         # needing two would let every lone Information-severity finding through.
-        Get-PSCxLintFault -FindingCount 1 | Should-BeLikeString '*lint gate failed*'
+        Get-GateLintFault -FindingCount 1 | Should-BeLikeString '*lint gate failed*'
     }
 
     It 'says how many it found' {
         # A failure without a number sends the reader back to run it again to size the work.
-        Get-PSCxLintFault -FindingCount 4 | Should-BeLikeString '*4 PSScriptAnalyzer finding*'
+        Get-GateLintFault -FindingCount 4 | Should-BeLikeString '*4 PSScriptAnalyzer finding*'
     }
 }
 
@@ -652,33 +652,33 @@ Describe 'Get-PSCxSuiteGapFault' {
     }
 }
 
-Describe 'Get-PSCxProcessStateFault' {
+Describe 'Get-GateProcessStateFault' {
     It 'says nothing about a run that put everything back' {
         $m = @{ 'env:PATH' = '/usr/bin'; 'env:HOME' = '/home/x' }
-        Get-PSCxProcessStateFault -Before $m -After @{ 'env:PATH' = '/usr/bin'; 'env:HOME' = '/home/x' } |
+        Get-GateProcessStateFault -Before $m -After @{ 'env:PATH' = '/usr/bin'; 'env:HOME' = '/home/x' } |
             Should-BeNull
     }
 
     It 'says nothing when there was nothing to compare' {
         # Paired with the case above rather than left out: an empty environment must read as
         # clean, not as every variable having been removed.
-        Get-PSCxProcessStateFault -Before @{} -After @{} | Should-BeNull
+        Get-GateProcessStateFault -Before @{} -After @{} | Should-BeNull
     }
 
     It 'names a variable the run added' {
-        Get-PSCxProcessStateFault -Before @{} -After @{ 'env:PSCX_LEAK' = '1' } |
+        Get-GateProcessStateFault -Before @{} -After @{ 'env:PSCX_LEAK' = '1' } |
             Should-BeLikeString '*added: env:PSCX_LEAK*'
     }
 
     It 'names a variable the run removed' {
         # The actual failure observed was this one: an AfterEach cleared a variable and never
         # put it back, so every file after it ran in a different environment.
-        Get-PSCxProcessStateFault -Before @{ 'env:GITHUB_ACTIONS' = 'true' } -After @{} |
+        Get-GateProcessStateFault -Before @{ 'env:GITHUB_ACTIONS' = 'true' } -After @{} |
             Should-BeLikeString '*removed: env:GITHUB_ACTIONS*'
     }
 
     It 'names a variable the run changed' {
-        Get-PSCxProcessStateFault -Before @{ 'env:TERM' = 'xterm' } -After @{ 'env:TERM' = 'dumb' } |
+        Get-GateProcessStateFault -Before @{ 'env:TERM' = 'xterm' } -After @{ 'env:TERM' = 'dumb' } |
             Should-BeLikeString '*changed: env:TERM*'
     }
 
@@ -686,7 +686,7 @@ Describe 'Get-PSCxProcessStateFault' {
         # The comparison is -cne, not -ne. A case-insensitive compare calls 'true' and 'True'
         # equal, and a variable whose value is read case-sensitively downstream is then reported
         # as untouched. The one input that tells the two operators apart.
-        Get-PSCxProcessStateFault -Before @{ 'env:CI' = 'true' } -After @{ 'env:CI' = 'TRUE' } |
+        Get-GateProcessStateFault -Before @{ 'env:CI' = 'true' } -After @{ 'env:CI' = 'TRUE' } |
             Should-BeLikeString '*changed: env:CI*'
     }
 
@@ -694,7 +694,7 @@ Describe 'Get-PSCxProcessStateFault' {
         # Not tidiness. An environment variable holds tokens as often as it holds flags, and
         # this message is printed into a build log that anybody can read. The key says which
         # variable; the value would say what it was.
-        $fault = Get-PSCxProcessStateFault -Before @{ 'env:TOKEN' = 'ghp_secret' } `
+        $fault = Get-GateProcessStateFault -Before @{ 'env:TOKEN' = 'ghp_secret' } `
             -After @{ 'env:TOKEN' = 'ghp_other' }
         $fault | Should-BeLikeString '*env:TOKEN*'
         $fault | Should-NotBeLikeString '*ghp_secret*'
@@ -704,7 +704,7 @@ Describe 'Get-PSCxProcessStateFault' {
     It 'reports all three kinds at once, and every key in each' {
         # One fault per run, so a message that stopped at the first kind would send the reader
         # back for another round per variable.
-        $fault = Get-PSCxProcessStateFault `
+        $fault = Get-GateProcessStateFault `
             -Before @{ 'env:GONE_A' = '1'; 'env:GONE_B' = '1'; 'env:SAME' = 'x'; 'env:MOVED' = 'x' } `
             -After @{ 'env:SAME' = 'x'; 'env:MOVED' = 'y'; 'env:NEW' = '1' }
         $fault | Should-BeLikeString '*added: env:NEW*'
@@ -758,20 +758,20 @@ Describe 'main must not claim a version that already shipped' {
     # them apart.
 
     It 'faults when a published version has unreleased entries above it' {
-        Get-PSCxStaleVersionFault -ModuleVersion '0.2.0' -IsPublished $true -HasUnreleasedContent $true |
+        Get-GateStaleVersionFault -ModuleVersion '0.2.0' -IsPublished $true -HasUnreleasedContent $true |
             Should-MatchString ([regex]::Escape('already on the gallery'))
     }
 
     It 'is silent when a published version has nothing unreleased' {
         # The resting state between releases, and the first of two kept cases. Without it a
         # gate that faults on IsPublished alone would fail every green main.
-        Should-BeNull -Actual (Get-PSCxStaleVersionFault -ModuleVersion '0.2.0' -IsPublished $true -HasUnreleasedContent $false)
+        Should-BeNull -Actual (Get-GateStaleVersionFault -ModuleVersion '0.2.0' -IsPublished $true -HasUnreleasedContent $false)
     }
 
     It 'is silent when unreleased entries sit above a version not yet shipped' {
         # The second kept case: a release being prepared. Faulting here would refuse exactly
         # the state this repo is in while writing a release.
-        Should-BeNull -Actual (Get-PSCxStaleVersionFault -ModuleVersion '0.5.0' -IsPublished $false -HasUnreleasedContent $true)
+        Should-BeNull -Actual (Get-GateStaleVersionFault -ModuleVersion '0.5.0' -IsPublished $false -HasUnreleasedContent $true)
     }
 
     It 'reads content under [Unreleased] and stops at the next heading' {
@@ -892,7 +892,7 @@ Describe 'Get-PSCxGatePlan' {
 
     It 'runs self-mutation for the scripts that divide it and judge it' {
         # A mistake in one of them can leave mutants out, and only the run itself would show it.
-        foreach ($f in 'tools/MutationParts.ps1', 'tools/Invoke-PSCxMutationPart.ps1', 'tools/ReleaseDecisions.ps1') {
+        foreach ($f in 'tools/MutationParts.ps1', 'tools/Invoke-PSCxMutationPart.ps1', 'tools/ReleaseDecisions.ps1', 'tools/shared/CiJobs.ps1') {
             Should-BeTrue -Actual (Plan @($f)).SelfMutation -Because $f
         }
         Should-BeTrue -Actual (Plan @('tools/ReleaseDecisions.ps1')).Compatibility

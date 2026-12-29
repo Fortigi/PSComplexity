@@ -1,43 +1,42 @@
 <#
 .SYNOPSIS
-    Who to thank for a release (#220): the outside contributors whose issues and pull requests went
+    Who to thank for a release: the outside contributors whose issues and pull requests went
     into it, as a section of the GitHub release and as a comment on each item.
 
 .DESCRIPTION
-    The same mechanism as Fortigi/PSMutant's tools/ReleaseThanks.ps1 (PSMutant#314 and #317), kept
-    in step with it as the other release gates are.
+    This file is the same, byte for byte, in Fortigi/PSComplexity and Fortigi/PSMutant. Change it in
+    both; PSComplexity compares the two folders every week. Its names carry neither module's prefix.
 
     The GitHub release already carries GitHub's generated notes, which list each merged pull
-    request "by @user" and call out a FIRST contribution. Nothing thanked anyone, a person who only
-    reported an issue was not named at all, and a returning contributor was not called out.
+    request "by @user" and call out a FIRST contribution. They thank nobody, and name neither a
+    person who only reported an issue nor a returning contributor as one.
 
     Outside is GitHub's author association together with the author's permission here: a member,
     an owner, a collaborator or anyone with write access is the team, and a bot is not a person.
 
     The decisions are pure functions over plain records, tested in tests/ReleaseThanks.Tests.ps1.
-    Get-PSCxReleaseContribution is the one function that asks GitHub, through gh, and does
+    Get-GateReleaseContribution is the one function that asks GitHub, through gh, and does
     nothing but turn its answers into those records.
 #>
 
 # The author associations that mean "not one of us". FIRST_TIMER is a first contribution to GitHub
 # as a whole; FIRST_TIME_CONTRIBUTOR a first one to this repository; NONE a reporter with no commit.
-$script:PSCxOutsideAssociation = @('CONTRIBUTOR', 'FIRST_TIME_CONTRIBUTOR', 'FIRST_TIMER', 'NONE')
+$script:GateOutsideAssociation = @('CONTRIBUTOR', 'FIRST_TIME_CONTRIBUTOR', 'FIRST_TIMER', 'NONE')
 
-# The repository permissions that make someone the team (PSMutant#317). Asked as well as the
-# association, because the association depends on who asks: to the workflow's token a PRIVATE
-# organisation membership is invisible, and a maintainer then reads CONTRIBUTOR -- PSMutant's
-# 0.9.1 release thanked one.
-$script:PSCxTeamPermission = @('admin', 'maintain', 'write')
+# The repository permissions that make someone the team. Asked as well as the association,
+# because the association depends on who asks: to the workflow's token a PRIVATE organisation
+# membership is invisible, and a maintainer then reads CONTRIBUTOR.
+$script:GateTeamPermission = @('admin', 'maintain', 'write')
 
-function Test-PSCxTeamPermission {
+function Test-GateTeamPermission {
     # True for a permission on this repository that only the team holds. Pure.
     [OutputType([bool])]
     [CmdletBinding()]
     param([Parameter(Mandatory)] [AllowEmptyString()] [string]$Permission)
-    return $script:PSCxTeamPermission -contains $Permission
+    return $script:GateTeamPermission -contains $Permission
 }
 
-function Test-PSCxOutsideAuthor {
+function Test-GateOutsideAuthor {
     # True for an author worth thanking: outside the team by association AND by permission, and a
     # person.
     [OutputType([bool])]
@@ -47,10 +46,10 @@ function Test-PSCxOutsideAuthor {
         [bool]$IsBot = $false,
         [bool]$IsTeam = $false
     )
-    return (-not $IsBot) -and (-not $IsTeam) -and ($script:PSCxOutsideAssociation -contains $Association)
+    return (-not $IsBot) -and (-not $IsTeam) -and ($script:GateOutsideAssociation -contains $Association)
 }
 
-function Get-PSCxOutsideContribution {
+function Get-GateOutsideContribution {
     <#
     .SYNOPSIS
         Pure: per outside contributor, the issues they reported and the pull requests they wrote.
@@ -66,7 +65,7 @@ function Get-PSCxOutsideContribution {
     $by = @{}
     $note = {
         param($Item, $Kind)
-        $outside = Test-PSCxOutsideAuthor -Association ([string]$Item.Association) -IsBot ([bool]$Item.IsBot) -IsTeam ([bool]$Item.IsTeam)
+        $outside = Test-GateOutsideAuthor -Association ([string]$Item.Association) -IsBot ([bool]$Item.IsBot) -IsTeam ([bool]$Item.IsTeam)
         if (-not $outside) { return }
         if (-not $by.ContainsKey($Item.Author)) { $by[$Item.Author] = @{ Reported = @(); Authored = @() } }
         $by[$Item.Author][$Kind] += [int]$Item.Number
@@ -84,7 +83,7 @@ function Get-PSCxOutsideContribution {
     }
 }
 
-function Join-PSCxItemList {
+function Join-GateItemList {
     # "#1", "#1 and #2", "#1, #2 and #3": how a sentence names several items.
     [OutputType([string])]
     [CmdletBinding()]
@@ -94,7 +93,7 @@ function Join-PSCxItemList {
     return ($refs[0..($refs.Count - 2)] -join ', ') + ' and ' + $refs[-1]
 }
 
-function Format-PSCxThankYou {
+function Format-GateThankYou {
     <#
     .SYNOPSIS
         Pure: the "Thank you" section of a GitHub release, or $null when nobody outside contributed.
@@ -109,8 +108,8 @@ function Format-PSCxThankYou {
     $lines = foreach ($c in $Contribution) {
         # "for reporting #309 and #310", "for #312", or both: "..., and for #312".
         $what = @()
-        if (@($c.Reported).Count) { $what += "reporting $(Join-PSCxItemList -Number $c.Reported)" }
-        if (@($c.Authored).Count) { $what += Join-PSCxItemList -Number $c.Authored }
+        if (@($c.Reported).Count) { $what += "reporting $(Join-GateItemList -Number $c.Reported)" }
+        if (@($c.Authored).Count) { $what += Join-GateItemList -Number $c.Authored }
         # The heading already says thank you, so each line names the person and what they did.
         if ($what.Count) { "- @$($c.Login) for $($what -join ', and for ')." }
     }
@@ -118,7 +117,7 @@ function Format-PSCxThankYou {
     return "### Thank you`n`n" + (@($lines) -join "`n")
 }
 
-function Get-PSCxThanksComment {
+function Get-GateThanksComment {
     <#
     .SYNOPSIS
         Pure: the comment for each outside item, { Number; Body }, ordered by number.
@@ -144,11 +143,11 @@ function Get-PSCxThanksComment {
     return @($out | Sort-Object Number)
 }
 
-function Get-PSCxReleaseContribution {
+function Get-GateReleaseContribution {
     <#
     .SYNOPSIS
         Ask GitHub for the merged pull requests between two tags, and the issues each closes, as
-        the records Get-PSCxOutsideContribution reads.
+        the records Get-GateOutsideContribution reads.
     .DESCRIPTION
         Not pure, and so kept to translation: the pull requests are the ones GitHub associates with
         the commits in Previous..Tag, merged into the default branch.
@@ -175,7 +174,7 @@ function Get-PSCxReleaseContribution {
         param($Login)
         if (-not $team.ContainsKey($Login)) {
             $permission = gh api "repos/$Repository/collaborators/$Login/permission" --jq '.permission' 2>$null
-            $team[$Login] = Test-PSCxTeamPermission -Permission ([string]$permission)
+            $team[$Login] = Test-GateTeamPermission -Permission ([string]$permission)
         }
         $team[$Login]
     }

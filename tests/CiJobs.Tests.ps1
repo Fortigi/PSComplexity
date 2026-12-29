@@ -18,19 +18,19 @@ BeforeAll {
     }
 }
 
-Describe 'Get-PSCxJobResultFault' {
+Describe 'Get-GateJobResultFault' {
     It 'accepts jobs that all succeeded' {
-        @(Get-PSCxJobResultFault -Result @{ gates = 'success'; mutation = 'success' }) -join ' ' | Should-Be ''
+        @(Get-GateJobResultFault -Result @{ gates = 'success'; mutation = 'success' }) -join ' ' | Should-Be ''
     }
 
     It 'names a job that was <_>, and only that one' -ForEach 'failure', 'cancelled', 'skipped', '' {
-        $f = @(Get-PSCxJobResultFault -Result @{ gates = 'success'; mutation = $_ })
+        $f = @(Get-GateJobResultFault -Result @{ gates = 'success'; mutation = $_ })
         $f.Count | Should-Be 1
         $f[0] | Should-Be "The job 'mutation' did not succeed: its result is '$_'."
     }
 
     It 'refuses an empty list, which has no failure in it either' {
-        @(Get-PSCxJobResultFault -Result @{}) -join ' ' | Should-BeLikeString 'No job results*'
+        @(Get-GateJobResultFault -Result @{}) -join ' ' | Should-BeLikeString 'No job results*'
     }
 }
 
