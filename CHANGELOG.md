@@ -5,6 +5,28 @@ All notable changes to PSComplexity are documented here. Format follows
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-29
+
+### For consumers
+
+**`-UpdateBaseline` no longer drops the entries of files it did not read.** An update over `./src` alone
+lost every entry for `./tests`, without a message, and the next run over both failed. Such an update is
+now refused, naming the files: run it over every path the baseline covers, with `-Recurse` where that is
+needed. The entries of a file that no longer exists, or that the config excludes, are still dropped. If
+you gate a folder no longer, delete its entries before you update.
+
+**A baseline records the directory its file names are relative to.** With a `src/a.ps1` in a package and in
+the root of its repository, the gate could take the package's entries for the root's file. It then refused
+the run, or in a rare case excused the wrong file. `-UpdateBaseline` now writes that directory into the
+file, and the gate uses it. Baselines without it keep working as they did: run `-UpdateBaseline` once, from
+the directory the baseline was written in, if you have such files. If you move a baseline, change its
+`directory` too. A refusal now says which directory the names were looked up from.
+
+**A changed file on a mapped drive with a disk quota is no longer passed over.** With `-ChangedFile` or
+`-ChangedDiff`, a change on another drive than the path is refused when the two could be one folder. For a
+mapped drive that was judged by its size, and under a quota it reports the quota instead. The gate then
+passed without measuring the file. A mapped network drive is now always treated as a network share is.
+
 ## [0.8.0] - 2026-12-28
 
 ### For consumers

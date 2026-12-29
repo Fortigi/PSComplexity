@@ -277,9 +277,11 @@ function Resolve-PSCxEntryFile {
         # Where to look when the names are not relative to Root.
         [Parameter(Mandatory)] [string]$Start,
         [Parameter(Mandatory)] [string]$Root,
-        [Parameter(Mandatory)] [System.StringComparison]$PathComparison
+        [Parameter(Mandatory)] [System.StringComparison]$PathComparison,
+        # The directory the names were written against, where the document says so. Nothing is looked for then.
+        [string]$Written
     )
-    $base = Get-PSCxNameBase -Name @($Entry | ForEach-Object { [string]$_.file }) -Start $Start -Root $Root
+    $base = $Written ? $Written : (Get-PSCxNameBase -Name @($Entry | ForEach-Object { [string]$_.file }) -Start $Start -Root $Root)
     foreach ($e in $Entry) {
         if ($e.file) { $e.file = Get-PSCxRecordName -Path $e.file -Base ($base ? $base : $Root) -Root $Root -PathComparison $PathComparison }
     }
@@ -299,9 +301,26 @@ function Test-PSCxMaybeSameVolume {
     )
     # On one root, the names below it decide.
     if ($Root -eq $Other) { return $false }
-    if ($Root.StartsWith('\\') -or $Other.StartsWith('\\')) { return $true }
-    # Two drive letters: a mapped or substituted drive reports the size of the drive behind it.
+    if ((Test-PSCxNetworkRoot -Root $Root) -or (Test-PSCxNetworkRoot -Root $Other)) { return $true }
+    # Two local drive letters: a substituted drive reports the size of the drive behind it.
     return (Get-PSCxVolumeSize -Root $Root) -eq (Get-PSCxVolumeSize -Root $Other)
+}
+
+function Test-PSCxNetworkRoot {
+    # Whether a path root is on the network: a share by its own name, or a drive letter mapped to one.
+    # A mapped drive cannot be recognised by its size: under a disk quota it reports the quota (#258).
+    [OutputType([bool])]
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [AllowEmptyString()] [string]$Root)
+    return $Root.StartsWith('\\') -or (Get-PSCxDriveType -Root $Root) -eq [System.IO.DriveType]::Network
+}
+
+function Get-PSCxDriveType {
+    # What kind of drive a drive letter is.
+    [OutputType([System.IO.DriveType])]
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [string]$Root)
+    return [System.IO.DriveInfo]::new($Root).DriveType
 }
 
 function Get-PSCxVolumeSize {

@@ -361,6 +361,7 @@ The file looks like this:
   "schemaVersion": 1,
   "metricVersion": 3,
   "generatedAt": "2026-08-25T09:12:44Z",
+  "directory": ".",
   "units": [
     { "file": "src/Parser.ps1", "unit": "Read-Token", "cyclomatic": 34, "cognitive": 41 }
   ]
@@ -386,6 +387,11 @@ Each unit added that way is still named in a warning, so the build log says what
 Seeding a baseline, or regenerating one across a metric version change, needs no `-AllowNew`:
 there is nothing to add to.
 
+**Nor does it drop the entries of a file it did not read.** An update records what the run measured, so
+one over `./src` alone would lose every entry for `./tests`. It is refused, naming those files: run it over
+every path the baseline covers. The entries of a file that no longer exists, or that the config excludes,
+are dropped, and if you no longer gate a file for another reason, delete its entries first.
+
 **It is a checkable claim, like an acceptance.** The gate **throws** when an entry stops describing
 the run:
 
@@ -402,10 +408,15 @@ The third row is the ratchet tightening, and it is deliberately a failure rather
 baseline that keeps a number the code no longer needs has quietly stopped being a baseline.
 
 **A baseline works from any directory in the repository.** Its files are named relative to the directory
-the gate ran in when it was written. When none of them is there from where the gate runs now, the gate
-looks from the baseline's own directory upward, to the repository root. So a baseline written from the
-root holds when you run from `src`, and a package in a subfolder can keep its own. `-UpdateBaseline` keeps
-the names as they are in the file. If no file it names is found at all, the refusal says so.
+the gate ran in when it was written, and `directory` says where that is, seen from the baseline file. So a
+baseline written from the root holds when you run from `src`, and a package in a subfolder can keep its
+own. `-UpdateBaseline` keeps the names as they are in the file. If you move the baseline, change
+`directory` with it. A refusal says which directory the names were looked up from.
+
+A baseline written before 0.8.1 has no `directory` and keeps working. The gate then takes the first
+directory that holds any of its files: the one it runs in, then the baseline's own and the ones above it,
+up to the repository root. When a package and the root have a file of the same name, that can be the wrong
+one. Run `-UpdateBaseline` once, from the directory the baseline was written in, to record it.
 
 **The key is `file` and `unit`, never a line.** A line number moves whenever anything above it is
 edited, and the entry then goes stale although the unit did not change.
@@ -551,7 +562,7 @@ refused, and the fix is to give that directory as a path of its own.
 
 **So is a changed PowerShell file on another drive or network share than your path.** `C:\repo` and
 `\\localhost\C$\repo` can be one folder, and nothing in the names says so. Write both the same way. Two
-drives of a different size are known to be different places.
+local drives of a different size are known to be different places; a mapped network drive counts as a share.
 
 **A filtered run says so.** The gate prints nothing when it passes, so a diff-scoped pass and a
 whole-tree pass would otherwise look identical:

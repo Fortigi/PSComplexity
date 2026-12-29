@@ -577,7 +577,9 @@ function Get-PSCxBaselineDocument {
         [Parameter(Mandatory)] [datetime]$GeneratedAt,
         [Parameter(Mandatory)] [System.StringComparison]$PathComparison,
         # File -> ceilings, for the files a per-path override reaches (#164). Empty: the run's ceilings.
-        [AllowEmptyCollection()] [hashtable]$FileCeiling = @{}
+        [AllowEmptyCollection()] [hashtable]$FileCeiling = @{},
+        # Where the entries' files are relative to, seen from the baseline file.
+        [string]$Directory
     )
     $breaching = @(Get-PSCxUnacceptedUnit -Unit $Unit -Accept $Accept -MaxCyclomatic $MaxCyclomatic -MaxCognitive $MaxCognitive -PathComparison $PathComparison -FileCeiling $FileCeiling)
     $entries = @($breaching | Sort-Object File, Unit | ForEach-Object {
@@ -592,6 +594,7 @@ function Get-PSCxBaselineDocument {
         schemaVersion = $SchemaVersion
         metricVersion = $MetricVersion
         generatedAt   = $GeneratedAt.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+        directory     = $Directory
         units         = $entries
     }
 }

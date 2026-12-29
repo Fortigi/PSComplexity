@@ -323,6 +323,15 @@ Describe 'Resolve-PSCxEntryFile' {
         $entry.file | Should-Be 'src/gone.ps1'
     }
 
+    It 'reads them from the directory the document names, whatever is there' {
+        # src/a.ps1 is under Root too, and in neither place is src/gone.ps1.
+        $entry = EntryOf 'src/a.ps1', 'src/gone.ps1'
+        $written = Join-Path $script:entryRoot 'pkg'
+        Resolve-PSCxEntryFile -Entry $entry -Start $script:entryRoot -Root $script:entryRoot -Written $written -PathComparison $script:PathCmp |
+            Should-Be $written
+        $entry.file -join '|' | Should-Be 'pkg/src/a.ps1|pkg/src/gone.ps1'
+    }
+
     It 'leaves an entry with no file for the policy to refuse' {
         $entry = @($null, [pscustomobject]@{ unit = 'U' }, [pscustomobject]@{ file = ''; unit = 'U' })
         Resolve-PSCxEntryFile -Entry $entry -Start $script:entryRoot -Root $script:entryRoot -PathComparison $script:PathCmp | Should-BeNull
@@ -415,6 +424,10 @@ Describe 'the real path of a file (#244)' {
 }
 
 Describe 'Test-PSCxMaybeSameVolume (#244)' {
+    BeforeAll {
+        Mock Get-PSCxDriveType { $Root -eq 'N:\' ? [System.IO.DriveType]::Network : [System.IO.DriveType]::Fixed }
+    }
+
     It 'leaves two names on one drive or share to the names' {
         Mock Get-PSCxVolumeSize { 1 }
         Test-PSCxMaybeSameVolume -Root 'C:\' -Other 'c:\' | Should-BeFalse
@@ -428,7 +441,15 @@ Describe 'Test-PSCxMaybeSameVolume (#244)' {
         Test-PSCxMaybeSameVolume -Root 'C:\' -Other '\\localhost\C$' | Should-BeTrue
     }
 
-    It 'tells two drives apart by their size, where both have one' {
+    It 'cannot tell a mapped drive from anything else, whatever its size (#258)' {
+        # Under a disk quota N: reports the quota, not the size of the drive behind it.
+        Mock Get-PSCxVolumeSize { $Root -eq 'N:\' ? 1 : 2 }
+        Test-PSCxMaybeSameVolume -Root 'N:\' -Other 'C:\' | Should-BeTrue
+        Test-PSCxMaybeSameVolume -Root 'C:\' -Other 'N:\' | Should-BeTrue
+        Test-PSCxMaybeSameVolume -Root 'N:\' -Other 'n:\' | Should-BeFalse
+    }
+
+    It 'tells two local drives apart by their size, where both have one' {
         Mock Get-PSCxVolumeSize { @{ 'C:\' = 5; 'Z:\' = 5; 'D:\' = 7; 'X:\' = $null; 'Y:\' = $null }[$Root] }
         Test-PSCxMaybeSameVolume -Root 'C:\' -Other 'Z:\' | Should-BeTrue
         Test-PSCxMaybeSameVolume -Root 'C:\' -Other 'D:\' | Should-BeFalse
@@ -436,6 +457,13 @@ Describe 'Test-PSCxMaybeSameVolume (#244)' {
 
     It 'reads the size of a drive that is there' {
         Get-PSCxVolumeSize -Root ([System.IO.Path]::GetPathRoot($script:work)) | Should-BeGreaterThan 0
+    }
+}
+
+Describe 'Get-PSCxDriveType (#258)' {
+    It 'is what the system says about the drive' {
+        $root = [System.IO.Path]::GetPathRoot($script:work)
+        Get-PSCxDriveType -Root $root | Should-Be ([System.IO.DriveInfo]::GetDrives() | Where-Object Name -EQ $root).DriveType
     }
 }
 
