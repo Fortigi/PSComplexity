@@ -559,7 +559,7 @@ and expensive to rebuild, and because each one has already earned its keep.
   hand was therefore not the same as passing it. `-PassThru` returns the findings without
   failing, for code scanning, which uploads them rather than gating on them -- an empty set
   there is a meaningful upload that clears alerts for rules already fixed. The decision itself
-  is `Get-PSCxLintFault` in `ReleaseDecisions.ps1`, with tests, like every other gate decision.
+  is `Get-GateLintFault` in `tools/shared/CiJobs.ps1`, with tests, like every other gate decision.
 
   **`Write-Output`, never `Write-Host`, in `tools/`.** `PSAvoidUsingWriteHost` is not excluded
   here and every other script in `tools/` prints that way. A project whose gate scripts print for
@@ -572,16 +572,22 @@ and expensive to rebuild, and because each one has already earned its keep.
   perfectly well on its own and a gap is only visible from outside either repo.
 
   `tools/Test-PSCxCiParity.ps1` checks `.github/workflows/` against the shared rules in
-  `tools/ParityDecisions.ps1`: every job carries a `timeout-minutes`, every workflow a concurrency
+  `tools/shared/ParityDecisions.ps1`: every job carries a `timeout-minutes`, every workflow a concurrency
   group and a `permissions` block, `publish.yml` never cancels in progress, every action pinned to a
   SHA with the version in a trailing comment, no version written out where `pins.env` should be
   read, no lint spelled inline, every Pester configuration disabling the classic `Should` syntax,
   and `ci.yml` running a matrix over both operating systems with `fail-fast: false`.
 
-  **The rules are stated as shape, never by file name**, so `ParityDecisions.ps1` is byte-identical
-  in both repos apart from the command prefix. That is the whole mechanism: **diffing the two copies
-  IS the comparison**, and declining a rule becomes a deletion somebody has to argue for in a diff
-  rather than a silence. Add a rule here and the other copy fails it until it adopts or declines it.
+  **The rules are stated as shape, never by file name**, so `ParityDecisions.ps1` is the same file in
+  both repos, and declining a rule becomes a deletion somebody has to argue for in a diff rather than
+  a silence.
+
+- **`tools/shared/` is the same folder, byte for byte, in this repository and in PSMutant.** Change a
+  file there in both, with one pull request each. The names in it start with `Gate` and belong to
+  neither module, and nothing in it calls a function from outside the folder. `ReleaseDecisions.ps1`
+  loads it, except the two files that only one script needs. The weekly `pin-freshness.yml` compares
+  the two folders with `tools/Compare-PSCxSharedTool.ps1` and opens an issue when they differ. A
+  function that has to differ moves out of the folder; one that is only alike never goes in.
 
   It reads **comment-stripped** text, which is not fussiness: a workflow can spend six lines of
   prose on `Invoke-ScriptAnalyzer` explaining why it does *not* call it, and a grep reads that as
@@ -664,7 +670,7 @@ and expensive to rebuild, and because each one has already earned its keep.
   **An exemption's REASON is checked too, and not by the watcher.** `PS_COMPAT_EXEMPT_MINORS`
   spares 7.6 a downloaded leg because it is the runners' own PowerShell -- true until GitHub moves
   the image, when the old minor silently loses all coverage while its exemption keeps the watcher
-  quiet. `Get-PSCxExemptHostFault` compares each exempted minor with `$PSVersionTable` of the host
+  quiet. `Get-GateExemptHostFault` compares each exempted minor with `$PSVersionTable` of the host
   running the suite, asserted on every CI leg and skipped off CI, so the first pull request after
   the image moves fails naming both minors and the fix.
 

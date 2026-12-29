@@ -23,14 +23,14 @@ $pins = Get-Content -LiteralPath (Join-Path $repo '.github/pins.env')
 foreach ($name in 'Pester', 'PSMutant') {
     $key = "$($name.ToUpperInvariant())_VERSION"
     $version = [Environment]::GetEnvironmentVariable($key)
-    if (-not $version) { $version = Get-PSCxPinValue -Line $pins -Name $key }
+    if (-not $version) { $version = Get-GatePinValue -Line $pins -Name $key }
     if (-not $version) { throw "$key is set neither in the environment nor in .github/pins.env." }
     Import-Module $name -RequiredVersion $version -Force
 }
 
 $base = Get-Content -LiteralPath (Join-Path $repo 'psmutant.self.config.json') -Raw | ConvertFrom-Json
 $parts = @(Get-PSCxMutationPart -Mutate @($base.mutate))
-$fault = Get-PSCxMutationPartFault -Requested $Part -Of $Of -Name @($parts.Name)
+$fault = Get-GateMutationPartFault -Requested $Part -Of $Of -Name @($parts.Name)
 if ($fault) { throw $fault }
 $mine = $parts | Where-Object { $_.Name -eq $Part }
 

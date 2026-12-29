@@ -20,6 +20,6 @@ if ($NeedsJson) {
 foreach ($job in $result.Keys | Sort-Object) { Write-Output "${job}: $($result[$job])" }
 
 $line = @(Get-Content -LiteralPath $WorkflowFile)
-$faults = @(Get-PSCxJobResultFault -Result $result) + @(Get-PSCxHiddenFailureFault -Line $line)
+$faults = @(Get-GateJobResultFault -Result $result) + @(Get-PSCxHiddenFailureFault -Line $line)
 if ($faults) { throw ($faults -join [Environment]::NewLine) }
 Write-Output 'Every job succeeded.'

@@ -55,7 +55,7 @@ function Get-PSCxPin {
     if ($fromEnv) { return $fromEnv }
 
     $pins = Join-Path -Path $repoRoot -ChildPath '.github/pins.env'
-    $value = Get-PSCxPinValue -Line (Get-Content -LiteralPath $pins) -Name $Name
+    $value = Get-GatePinValue -Line (Get-Content -LiteralPath $pins) -Name $Name
     if (-not $value) { throw "$Name is set neither in the environment nor in $pins." }
     return $value
 }
@@ -99,7 +99,7 @@ if ($PassThru) { return $findings }
 # Printed before the throw, because a gate that says how many findings there are without saying
 # what they were sends the reader back to run it again.
 . (Join-Path -Path $PSScriptRoot -ChildPath 'ReleaseDecisions.ps1')
-$fault = Get-PSCxLintFault -FindingCount $findings.Count
+$fault = Get-GateLintFault -FindingCount $findings.Count
 if ($fault) {
     # Write-Output, not Write-Host: PSAvoidUsingWriteHost is NOT excluded in this repo and every
     # other script in tools/ prints this way. The another project excludes the rule and uses
