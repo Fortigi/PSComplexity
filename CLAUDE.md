@@ -69,10 +69,14 @@ two machines by source file:
   operating systems. A new job goes in its `needs`; anything but `success` fails it, so a planned skip
   skips STEPS and never a job. `tools/Test-PSCxJobResult.ps1` also reads `ci.yml` itself and refuses a
   job missing from `needs` or written in a form it cannot read, `continue-on-error`, `exclude` in a
-  matrix, an `os` matrix that does not run on `matrix.os`, a step `if:` that
+  matrix, an `os` matrix that lacks a system or does not run on `matrix.os`, a step that does nothing,
+  steps at a depth its rules do not read, a step `if:` that
   `$script:PSCxStepCondition` does not list, a missing step that `$script:PSCxRequiredStep` does, a
   `steps.<id>` no earlier step has, and a last job without `if: always()`: the unit tests hold the
   same, but they run inside a job such an edit can hide.
+- **`publish.yml` waits for that run through `tools/Wait-PSCxCiRun.ps1`** (#263): the newest `ci.yml` run of
+  the tagged commit that no pull request started, up to two hours. A pull request's run reports the same two
+  names, but tests the merge with `main` and may skip gates. The job's limit has to stay longer than the wait.
 - **`tests/PolicyScale.Tests.ps1` is in no covering suite on purpose** (#242). It is one timing test that
   took most of `tests/Policy.Tests.ps1`'s time for every mutant of `src/Policy.ps1`, and a timing
   failure on a busy machine reads as a kill. The ordinary test run executes it.

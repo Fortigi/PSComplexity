@@ -267,7 +267,7 @@ try {
             # fault is the platform's and saying otherwise sends the reader to the wrong file. It is
             # still a FAULT rather than a skip: a leg that cannot run is a version that is not
             # proven, and passing over it would be a green gate covering less than it claims.
-            if (@($out) -notmatch '^STARTED ') {
+            if (-not (Test-PSCxChildStarted -Output $out)) {
                 $faults.Add("PowerShell ${v}: the host would not start on this platform, so nothing was proven. Not a module failure.")
             }
             else {

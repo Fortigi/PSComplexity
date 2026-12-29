@@ -5,6 +5,24 @@ All notable changes to PSComplexity are documented here. Format follows
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-29
+
+### For consumers
+
+**A baseline whose recorded directory is gone is refused.** After a folder was renamed, the gate looked for
+the baseline's files elsewhere, with a warning, and could take a file of the same name for one the baseline
+holds. That file then passed without ever having been recorded. The gate and `-UpdateBaseline` now stop and
+name the missing folder: correct `directory` in the baseline.
+
+**A changed file on a `subst` drive with a folder quota is no longer passed over.** With `-ChangedFile` or
+`-ChangedDiff`, a change on another drive than the path is refused when the two could be one folder. A
+`subst` drive was recognised by its size, and under a folder quota it reports the quota instead, so the gate
+passed without measuring the file. Two different ReFS drives, or two FAT drives, cannot be told apart from
+such a folder, so a change on the other one is now refused as well.
+
+**The warning about dropped baseline entries says where the files were looked up.** It said that a file was
+not there any more, also when the baseline's names were read from another directory than the one that has it.
+
 ## [0.8.1] - 2026-12-29
 
 ### For consumers

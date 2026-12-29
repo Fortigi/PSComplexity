@@ -85,8 +85,8 @@ function Get-PSCxRuleBaseline {
     $document = Read-PSCxDocument -Path $Path
     if (Get-PSCxBaselineDocumentFault -Document $document -MetricVersion (Get-PSCxMetricVersion) `
             -SchemaVersion (Get-PSCxBaselineSchemaVersion)) { return @{} }
-    # What it warns about is the gate's to say too.
-    [void](Resolve-PSCxBaselineEntry -Document $document -Path $Path -PathComparison $PathComparison -WarningAction SilentlyContinue)
+    # A recorded directory that is not there is the gate's to refuse too: here its entries match no file.
+    [void](Resolve-PSCxBaselineEntry -Document $document -Path $Path -PathComparison $PathComparison)
     return Get-PSCxBaselineMap -Entry @($document.units) -PathComparison $PathComparison
 }
 

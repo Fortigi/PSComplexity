@@ -485,10 +485,57 @@ function Get-PSCxTestRunFault {
         }
     }
     if ($unrun.Count -gt 0) {
-        return ("$($unrun.Count) test file(s) reported no failures because they never ran: " +
-            ($unrun -join ', ') + '. A parse error in a test file looks exactly like a green suite.')
+        return ("$($unrun.Count) test file(s) failed without a failing test: " + ($unrun -join ', ') +
+            '. Either the file did not load, for example because of a parse error, or something outside its tests failed, such as an AfterAll.')
     }
     return $null
+}
+
+function Get-PSCxTestRunError {
+    # Everything that went wrong in a Pester run, one line each: failed tests, and errors on a block or
+    # a file, which no test reports. For the scripts that run Pester silently, whose log would otherwise
+    # name neither the test nor its error.
+    [OutputType([string[]])]
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] $Result)
+    return [string[]]@(foreach ($part in @($Result.Failed) + @($Result.FailedBlocks) + @($Result.FailedContainers)) {
+            if ($null -eq $part) { continue }
+            $name = $part.ExpandedPath ? $part.ExpandedPath : [string]$part.Item
+            # A test whose BeforeAll threw has no error of its own; its block has.
+            $said = @($part.ErrorRecord | Where-Object { $_ } | ForEach-Object { (([string]$_.Exception.Message) -split '\r?\n' | Where-Object { $_.Trim() }) -join ' | ' })
+            "[-] $name :: $($said ? ($said -join ' || ') : 'no error of its own')"
+        })
+}
+
+function Test-PSCxChildStarted {
+    # Whether a compatibility leg's child process got as far as running our code, by the line it prints
+    # first. Without that line the host crashed, and nothing is known about this module.
+    [OutputType([bool])]
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [AllowEmptyCollection()] [AllowNull()] [AllowEmptyString()] [object[]]$Output)
+    return @($Output | Where-Object { [string]$_ -match '^STARTED ' }).Count -gt 0
+}
+
+function Get-PSCxPesterLegFault {
+    # Why one leg of the Pester compatibility gate failed, or $null when it passed. The exit codes are
+    # the child's own, and only one of the causes is about this module.
+    [OutputType([string])]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [string]$Version,
+        [Parameter(Mandatory)] [int]$ExitCode,
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [AllowNull()] [AllowEmptyString()] [object[]]$Output
+    )
+    if ($ExitCode -eq 0) { return $null }
+    if (-not (Test-PSCxChildStarted -Output $Output)) {
+        return "Pester ${Version}: PowerShell ended with exit code $ExitCode before it ran a line, so nothing was proven. Not a module failure."
+    }
+    switch ($ExitCode) {
+        2 { return "Pester ${Version}: unusable on this PowerShell; the gate could not run." }
+        3 { return "Pester ${Version}: not installed; the gate could not run." }
+        4 { return "Pester ${Version}: the gate's own consumer fixture did not run, so nothing was proven. Not a module failure." }
+    }
+    return "Pester ${Version}: PSComplexity does not work correctly under it (exit code $ExitCode)."
 }
 
 function Get-PSCxProcessStateFault {
@@ -732,6 +779,7 @@ function Get-PSCxSwallowedFailureFault {
           of the matrix still counts as success.
         - A job with an `os` matrix that does not run on `matrix.os`. Every leg then runs on one
           system, under names that say otherwise.
+        - An `os` matrix that does not name both systems.
         - No `if: always()` on the aggregate. A failed job then SKIPS it, and GitHub accepts a
           skipped required check as passed.
     #>
@@ -749,7 +797,12 @@ function Get-PSCxSwallowedFailureFault {
     foreach ($l in Get-PSCxWorkflowKeyLine -Line $Line) {
         if ($l -match '^  ([\w-]+):') { $job = $Matches[1] }
         if ($job -eq $Aggregate -and $l -match '^    if:\s*(always\(\)|\$\{\{\s*always\(\)\s*\}\})\s*$') { $always = $true }
-        if ($l -match '^        os:') { $hasOs.Add($job) }
+        if ($l -match '^        os:(.*)$') {
+            $hasOs.Add($job)
+            if ($Matches[1] -notmatch '^\s*\[\s*(ubuntu-latest\s*,\s*windows-latest|windows-latest\s*,\s*ubuntu-latest)\s*\]\s*$') {
+                $faults.Add("The job '$job' has the os matrix '$($Matches[1].Trim())', so it does not run on both systems. Write os: [ubuntu-latest, windows-latest].")
+            }
+        }
         if ($l -match '^    runs-on:\s*\$\{\{\s*matrix\.os\s*\}\}\s*$') { $runsOnOs.Add($job) }
         if ($l -match 'continue-on-error') {
             $faults.Add("The job '$job' has continue-on-error, so a failure in it counts as success.")
@@ -798,6 +851,18 @@ $script:PSCxRequiredStep = @{
     test     = @('Every job passed')
 }
 
+function ConvertFrom-PSCxYamlScalar {
+    # The value of one key on one line, as YAML reads it: without the comment behind it, and without
+    # quotes around it. Text after a closing quote that is no comment is not YAML, and is left as it is.
+    [OutputType([string])]
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [AllowEmptyString()] [string]$Text)
+    $value = $Text.Trim()
+    if ($value -match "^'((?:[^']|'')*)'(?:\s+#.*)?$") { return $Matches[1].Replace("''", "'") }
+    if ($value -match '^"([^"\\]*)"(?:\s+#.*)?$') { return $Matches[1] }
+    return ($value -replace '(^|\s+)#.*$', '')
+}
+
 function Get-PSCxStepConditionFault {
     # The steps that carry a condition nobody decided on. A skipped step leaves its job green, so a
     # misspelled plan output, or an `if:` that keeps the tests off one operating system, shows nowhere.
@@ -813,10 +878,10 @@ function Get-PSCxStepConditionFault {
     return [string[]]@(foreach ($l in $Line) {
             # A new step forgets the last one's name, so an unnamed step cannot borrow its condition.
             if ($l -match '^      - ') { $step = '' }
-            if ($l -match '^      (?:- |  )name:\s*(.+?)\s*$') { $step = $Matches[1] }
+            if ($l -match '^      (?:- |  )name:(.*)$') { $step = ConvertFrom-PSCxYamlScalar -Text $Matches[1] }
             # Any spelling of the key at a step's own depth, or inside `- { ... }`.
             if ($l -match '^      (?:- |  )\s*(?:\{.*)?["'']?\bif\b["'']?\s*:\s*(.*?)\s*$') {
-                $condition = $Matches[1] -replace '^\$\{\{\s*(.*?)\s*\}\}$', '$1'
+                $condition = (ConvertFrom-PSCxYamlScalar -Text $Matches[1]) -replace '^\$\{\{\s*(.*?)\s*\}\}$', '$1'
                 if ($step -eq '' -or $Allowed[$step] -cne $condition) {
                     "The step '$step' has the condition '$condition', which is not the one listed for it. A skipped step leaves its job green. If the condition is right, put it in `$script:PSCxStepCondition in tools/ReleaseDecisions.ps1, under the step's name."
                 }
@@ -825,28 +890,38 @@ function Get-PSCxStepConditionFault {
 }
 
 function Get-PSCxWorkflowStep {
-    # Every step of a workflow: the Job it is in, its Name and Id, and the Index of its first line.
-    # An alias (`- *plan`) has the name and id of the step its anchor marks.
+    # Every step of a workflow: the Job it is in, its Name and Id, the Index of its first line, and
+    # whether it Acts: it uses an action, or its command holds more than comments. An alias (`- *plan`)
+    # has all but the first and the Index from the step its anchor marks.
     [OutputType([pscustomobject])]
     [CmdletBinding()]
     param([Parameter(Mandatory)] [AllowEmptyCollection()] [AllowEmptyString()] [string[]]$Line)
     $anchor = @{}
     $job = ''
     $step = $null
+    $command = $false
     $steps = for ($i = 0; $i -lt $Line.Count; $i++) {
         $l = $Line[$i]
         if ($l -match '^  ([\w-]+):') { $job = $Matches[1]; $step = $null }
         if ($l -match '^      - \*([\w-]+)\s*(#.*)?$') {
             $of = $anchor[$Matches[1]]
             $step = $null
-            [pscustomobject]@{ Job = $job; Name = $of.Name; Id = $of.Id; Index = $i }
+            [pscustomobject]@{ Job = $job; Name = $of.Name; Id = $of.Id; Acts = $of.Acts; Index = $i }
         }
         elseif ($l -match '^      - ') {
-            $step = [pscustomobject]@{ Job = $job; Name = ''; Id = ''; Index = $i }
+            $step = [pscustomobject]@{ Job = $job; Name = ''; Id = ''; Acts = $false; Index = $i }
             if ($l -match '^      - &([\w-]+)') { $anchor[$Matches[1]] = $step }
             $step
         }
-        if ($step -and $l -match '^      (?:- |  )(name|id):\s*(.+?)\s*$') { $step.($Matches[1]) = $Matches[2] }
+        # The lines of a `run: |` are indented deeper than the key.
+        if ($command -and $l -match '^\s*$|^ {9}') { if ($l -match '^\s*[^\s#]') { $step.Acts = $true }; continue }
+        $command = $false
+        if (-not $step -or $l -notmatch '^      (?:- |  )(name|id|run|uses):(.*)$') { continue }
+        $key = $Matches[1]
+        $value = ConvertFrom-PSCxYamlScalar -Text $Matches[2]
+        if ($key -in 'name', 'id') { $step.$key = $value }
+        elseif ($value -match '^[|>][-+\d]*$') { $command = $true }
+        elseif ($value) { $step.Acts = $true }
     }
     return $steps
 }
@@ -854,9 +929,10 @@ function Get-PSCxWorkflowStep {
 function Get-PSCxStepFault {
     <#
     .SYNOPSIS
-        The steps a workflow has lost: one a job must have, or one a condition reads from.
+        The steps a workflow has lost: one a job must have, one that does nothing any more, one a
+        condition reads from, or a whole list this file cannot read.
     .DESCRIPTION
-        Neither fails by itself. A deleted step leaves its job green. And `steps.plan.outputs.x` is
+        None fails by itself. A deleted or an emptied step leaves its job green. And `steps.plan.outputs.x` is
         empty, not an error, when no earlier step of the same job has the id `plan`, so the condition
         is decided without the plan's answer.
     #>
@@ -876,10 +952,19 @@ function Get-PSCxStepFault {
             }
         }
     }
+    foreach ($s in $steps) {
+        if (-not $s.Acts) { $faults.Add("The step '$($s.Name)' of the job '$($s.Job)', on line $($s.Index + 1), has no command and uses no action, so it does nothing and passes.") }
+    }
     $job = ''
+    $first = $false
     for ($i = 0; $i -lt $Line.Count; $i++) {
-        if ($Line[$i] -match '^\s*#') { continue }
+        if ($Line[$i] -match '^\s*(#|$)') { continue }
+        # Every rule about steps reads them at one depth, so a list at another would be checked by none.
+        if ($first -and $Line[$i] -notmatch '^      - ') {
+            $faults.Add("The steps of the job '$job' cannot be read, so nothing checks their conditions. Indent each with six spaces: '      - name: ...'.")
+        }
         if ($Line[$i] -match '^  ([\w-]+):') { $job = $Matches[1] }
+        $first = $Line[$i] -match '^    ["'']?steps["'']?\s*:'
         foreach ($m in [regex]::Matches($Line[$i], '\bsteps\.([\w-]+)\.')) {
             # The step this line is in does not count: its own outputs do not exist yet.
             $before = @($steps | Where-Object { $_.Job -eq $job -and $_.Index -le $i } | Select-Object -SkipLast 1)
@@ -937,4 +1022,76 @@ function Get-PSCxSelfMutationFault {
     if ($Result.ExitCode -ne 0) { return "Mutation score $($Result.Score)% does not pass ($($Result.FailureReason))." }
     if ($Result.Total -le 0) { return 'The run evaluated no mutants, so it proved nothing.' }
     return $null
+}
+
+function Get-PSCxCiRunVerdict {
+    <#
+    .SYNOPSIS
+        Whether CI proved this commit, so that it may be published. Pure.
+    .DESCRIPTION
+        Only a run of ci.yml that was not started by a pull request counts. Such a run also reports
+        both `test` checks on the branch's own commit, but it tests the merge with main and skips the
+        gates the change cannot reach, so it does not prove the commit.
+
+        The newest run decides, because an older one can say something else about the same commit.
+
+        A run cancelled while it waited to start has no `test` jobs at all. It is refused as soon as it
+        has ended, and so is a commit without any run: waiting cannot change either.
+    .OUTPUTS
+        One object: State is 'passed', 'waiting' or 'refused', and Message says why.
+    #>
+    [OutputType([pscustomobject])]
+    [CmdletBinding()]
+    param(
+        # The full id of the commit to publish.
+        [Parameter(Mandatory)] [string]$Commit,
+        # The runs as GitHub's API returns them: id, head_sha, event, status and conclusion. $null when
+        # GitHub did not answer, which says nothing about the commit.
+        [Parameter(Mandatory)] [AllowNull()] [AllowEmptyCollection()] [object[]]$Run,
+        # The conclusions of the newest run's `test` jobs, by name. Empty while there are none.
+        [hashtable]$TestConclusion = @{},
+        [Parameter(Mandatory)] [double]$WaitedMinutes,
+        [Parameter(Mandatory)] [double]$LimitMinutes,
+        # A run appears seconds after the push that starts it. This leaves room for a slow GitHub.
+        [double]$StartMinutes = 5,
+        # The checks branch protection asks for. One missing proves as little as one that failed.
+        [string[]]$Check = @('test (ubuntu-latest)', 'test (windows-latest)')
+    )
+    $state = 'waiting'
+    $failed = @($Check | Where-Object { $TestConclusion[$_] -ne 'success' } | ForEach-Object { "$_ is '$($TestConclusion[$_])'" })
+    $newest = Get-PSCxNewestCiRun -Run $Run -Commit $Commit
+    if ($null -eq $Run) { $message = 'GitHub did not say which CI runs this commit has.' }
+    elseif ($null -eq $newest) {
+        $message = 'CI has no run for this commit. A pull request''s run does not count.'
+        if ($WaitedMinutes -ge $StartMinutes) { $state = 'refused' }
+    }
+    elseif ($newest.status -ne 'completed') { $message = "CI run $($newest.id) is $($newest.status)." }
+    elseif ($newest.conclusion -eq 'success' -and -not $failed) {
+        return [pscustomobject]@{ State = 'passed'; Message = "CI run $($newest.id) passed." }
+    }
+    else {
+        $state = 'refused'
+        $message = "CI run $($newest.id) did not pass: $((@("the run is '$($newest.conclusion)'") + $failed) -join ', ')."
+    }
+    if ($state -eq 'waiting' -and $WaitedMinutes -ge $LimitMinutes) {
+        $state = 'refused'
+        $message = "CI did not pass within $LimitMinutes minutes. $message"
+    }
+    return [pscustomobject]@{ State = $state; Message = $message }
+}
+
+function Get-PSCxNewestCiRun {
+    # The newest run that can prove a commit, or $null. Ids only go up, and a re-run keeps its id.
+    # The commit is compared here too: a list GitHub did not filter holds other commits' green runs.
+    [OutputType([object])]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [AllowNull()] [AllowEmptyCollection()] [object[]]$Run,
+        [Parameter(Mandatory)] [string]$Commit
+    )
+    $newest = $null
+    foreach ($r in $Run) {
+        if ($r.head_sha -eq $Commit -and $r.event -notlike 'pull_request*' -and ($null -eq $newest -or [long]$r.id -gt [long]$newest.id)) { $newest = $r }
+    }
+    return $newest
 }

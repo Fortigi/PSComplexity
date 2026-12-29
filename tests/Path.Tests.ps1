@@ -426,6 +426,9 @@ Describe 'the real path of a file (#244)' {
 Describe 'Test-PSCxMaybeSameVolume (#244)' {
     BeforeAll {
         Mock Get-PSCxDriveType { $Root -eq 'N:\' ? [System.IO.DriveType]::Network : [System.IO.DriveType]::Fixed }
+        # As Windows gives them: S:\ and T:\ are folders with a letter, R:\ and U:\ are ReFS.
+        Mock Get-PSCxVolumeFormat { $Root -in 'R:\', 'U:\' ? 'ReFS' : 'NTFS' }
+        Mock Get-PSCxRootAttribute { [System.IO.FileAttributes]($Root -in 'R:\', 'U:\', 'S:\', 'T:\' ? 'Directory' : 'Hidden, System, Directory') }
     }
 
     It 'leaves two names on one drive or share to the names' {
@@ -455,8 +458,56 @@ Describe 'Test-PSCxMaybeSameVolume (#244)' {
         Test-PSCxMaybeSameVolume -Root 'C:\' -Other 'D:\' | Should-BeFalse
     }
 
+    It 'cannot tell a folder with a drive letter from the drive it may be on, whatever its size (#262)' {
+        # Under a folder quota S: reports the quota, not the size of the drive behind it.
+        Mock Get-PSCxVolumeSize { $Root[0] }
+        Test-PSCxMaybeSameVolume -Root 'S:\' -Other 'C:\' | Should-BeTrue
+        Test-PSCxMaybeSameVolume -Root 'C:\' -Other 'S:\' | Should-BeTrue
+        Test-PSCxMaybeSameVolume -Root 'S:\' -Other 'T:\' | Should-BeTrue
+        Test-PSCxMaybeSameVolume -Root 'C:\' -Other 'D:\' | Should-BeFalse
+    }
+
+    It 'tells two drives apart by their file system, which a folder shares with its drive' {
+        Mock Get-PSCxVolumeSize { 5 }
+        Test-PSCxMaybeSameVolume -Root 'R:\' -Other 'C:\' | Should-BeFalse
+        Test-PSCxMaybeSameVolume -Root 'S:\' -Other 'R:\' | Should-BeFalse
+        Test-PSCxMaybeSameVolume -Root 'R:\' -Other 'U:\' | Should-BeTrue
+    }
+
+    It 'takes only a root marked hidden and system for a whole volume: <Attribute>' -ForEach @(
+        @{ Attribute = 'Hidden, System, Directory'; Whole = $true }
+        @{ Attribute = 'Hidden, Directory'; Whole = $false }
+        @{ Attribute = 'System, Directory'; Whole = $false }
+        @{ Attribute = 'Directory'; Whole = $false }
+    ) {
+        Mock Get-PSCxRootAttribute { [System.IO.FileAttributes]$Attribute }
+        Test-PSCxVolumeRoot -Root 'C:\' | Should-Be $Whole
+    }
+
+    It 'sees a folder behind a letter made by subst, and the drive it is on' -Skip:(-not $IsWindows) {
+        # The two attributes themselves, which no other platform has. No letter free is no failure.
+        $free = @([char[]](71..90) | Where-Object { -not [System.IO.Directory]::Exists("${_}:\") })[0]
+        subst "${free}:" $script:work
+        try {
+            Mock Get-PSCxRootAttribute { [System.IO.DirectoryInfo]::new($Root).Attributes }
+            Mock Get-PSCxVolumeFormat { [System.IO.DriveInfo]::new($Root).DriveFormat }
+            Mock Get-PSCxVolumeSize { $Root[0] }
+            Test-PSCxMaybeSameVolume -Root "${free}:\" -Other ([System.IO.Path]::GetPathRoot($script:work)) | Should-BeTrue
+            Test-PSCxVolumeRoot -Root "$env:SystemDrive\" | Should-BeTrue
+        }
+        finally { subst "${free}:" /D }
+    }
+
     It 'reads the size of a drive that is there' {
         Get-PSCxVolumeSize -Root ([System.IO.Path]::GetPathRoot($script:work)) | Should-BeGreaterThan 0
+    }
+}
+
+Describe 'Get-PSCxVolumeFormat and Get-PSCxRootAttribute (#262)' {
+    It 'are what the system says about the drive and its directory' {
+        $root = [System.IO.Path]::GetPathRoot($script:work)
+        Get-PSCxVolumeFormat -Root $root | Should-Be ([System.IO.DriveInfo]::GetDrives() | Where-Object Name -EQ $root).DriveFormat
+        Get-PSCxRootAttribute -Root $script:work | Should-Be ([System.IO.File]::GetAttributes($script:work))
     }
 }
 

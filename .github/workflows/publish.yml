@@ -27,11 +27,14 @@ concurrency:
 # Least privilege on the one job that holds the gallery key.
 permissions:
   contents: read
+  # To read the result of ci.yml for the tagged commit.
+  actions: read
 
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # Longer than the wait for CI below, which gives up after 120 minutes and says why.
+    timeout-minutes: 150
     # Read by the github-release job below: 'true' only once the gallery has ACCEPTED this version.
     outputs:
       published: ${{ steps.publish.outputs.published }}
@@ -85,40 +88,6 @@ jobs:
               -ContainerName @($r.Containers | ForEach-Object { Split-Path $_.Item -Leaf })
           if ($fault) { throw "$fault Not publishing." }
 
-      # The publish gate is a SUBSET of the merge gate -- it does not run self-mutation, the
-      # Pester 5 compatibility guard, or anything on Windows. Re-running a subset here is both
-      # slower and weaker than asking whether the run that did all of it passed for this exact
-      # commit. It also means every gate ci.yml gains later is inherited without editing this
-      # file, which is what stops the two drifting apart again.
-      - name: Require CI to have passed for this commit
-        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dryRun) }}
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $sha = '${{ github.sha }}'
-          $deadline = (Get-Date).AddMinutes(15)
-          # Tagging straight after a merge is the normal flow, so wait for the in-flight run
-          # rather than refusing it.
-          while ($true) {
-            $all = @(gh api "repos/${{ github.repository }}/commits/$sha/check-runs" --paginate --jq '.check_runs[] | "\(.name)=\(.status)/\(.conclusion)"')
-            # BOTH matrix legs must have passed. Selecting one would publish a tag that was
-            # never proven on the other platform, which is most of why the matrix exists.
-            $legs = @(gh api "repos/${{ github.repository }}/commits/$sha/check-runs" --paginate --jq '.check_runs[] | select(.name | startswith("test (")) | "\(.status)/\(.conclusion)"')
-            if ($legs.Count -ge 2 -and @($legs | Where-Object { $_ -ne 'completed/success' }).Count -eq 0) {
-              Write-Host "CI passed for $sha on all $($legs.Count) legs"; break
-            }
-            # Refuse at once on a definitive failure rather than waiting out the timeout.
-            if (@($legs | Where-Object { $_ -like 'completed/*' -and $_ -ne 'completed/success' }).Count -gt 0) {
-              throw "CI did not pass for $sha - $($legs -join ', '). Not publishing."
-            }
-            if ((Get-Date) -gt $deadline) {
-              throw "CI has not reported success for $sha within 15 minutes (saw: $($all -join ', ')). Not publishing."
-            }
-            Write-Host "waiting for CI on $sha ... (saw: $($all -join ', '))"
-            Start-Sleep -Seconds 30
-          }
-
       - name: Release consistency (ModuleVersion, CHANGELOG, ReleaseNotes)
         shell: pwsh
         run: ./tools/Test-PSCxRelease.ps1
@@ -137,6 +106,20 @@ jobs:
           $tag = $env:TAG_NAME.TrimStart('v')
           $ver = (Import-PowerShellDataFile ./PSComplexity.psd1).ModuleVersion
           if ($tag -ne $ver) { throw "Tag $tag does not match ModuleVersion $ver" }
+
+      # Everything ci.yml checks has to have passed for THIS commit: self-mutation, Windows and the
+      # compatibility legs, none of which run here. A tag can be pushed at any commit, so "main was
+      # green recently" is not enough. Asking also means that a gate ci.yml gains later counts here
+      # without editing this file.
+      #
+      # It waits for a run in progress, up to two hours. The checks above come first because they take
+      # seconds, and a wrong tag should not have to wait that long to be refused.
+      - name: Require CI to have passed for this commit
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dryRun) }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./tools/Wait-PSCxCiRun.ps1 -Commit $env:GITHUB_SHA
 
       # A gallery version cannot be replaced or withdrawn, only unlisted, so a repeat
       # publish is the one outcome here that can never be undone. It is reachable by an

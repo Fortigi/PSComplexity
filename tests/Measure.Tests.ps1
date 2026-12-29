@@ -1891,6 +1891,36 @@ Describe 'gating only the changed lines (#168)' {
         & $run '@@ -3 +3 @@' | Should-Be 'InList'
     }
 
+    It 'reports only the accepted unit the diff touched, for <Case> (#261)' -ForEach @(
+        @{ Case = 'a class method'; Units = 'Shape.Area', 'Shape.Edge'
+            Code = 'class Shape {', '[int] Area($a) { if ($a) { if ($a) { return 1 } } return 0 }', '[int] Edge($a) { if ($a) { if ($a) { return 1 } } return 0 }', '}'
+        }
+        @{ Case = 'two functions of one name'; Units = 'Get-Same#1', 'Get-Same#2'
+            Code = '# twice', 'function Get-Same($a) { if ($a) { if ($a) { 1 } } }', 'function Get-Same($a) { if ($a) { if ($a) { 2 } } }'
+        }
+        @{ Case = 'a path in another case'; Units = 'Get-One', 'Get-Two'; OtherCase = $true
+            Code = '# two', 'function Get-One($a) { if ($a) { if ($a) { 1 } } }', 'function Get-Two($a) { if ($a) { if ($a) { 2 } } }'
+        }
+    ) {
+        $other = [bool]$_['OtherCase']
+        $name = "touched-$([System.Guid]::NewGuid().ToString('N')).ps1"
+        $file = Join-Path $script:d168 $name
+        Set-Content -LiteralPath $file -Encoding utf8 -Value $Code
+        $written = $other ? $name.ToUpperInvariant() : $name
+        if ($other -and -not (Test-Path -LiteralPath (Join-Path $script:d168 $written))) { Set-ItResult -Skipped -Because 'this file system tells case apart' }
+        $accept = @($Units | ForEach-Object { @{ File = $written; Unit = $_; Reason = 'legacy' } })
+        # Line 2 holds the first unit and line 3 the second.
+        foreach ($i in 0, 1) {
+            $rp = Join-Path $script:d168 "r-$([System.Guid]::NewGuid().ToString('N')).json"
+            $diff = @((LegacyDiff "@@ -$($i + 2) +$($i + 2) @@") -replace 'legacy\.ps1', $name)
+            InD168 { Test-PSComplexity -Path . @script:d168Ceil -ChangedDiff $diff -ReportPath $rp -Accept $accept } | Should-BeTrue
+            $report = Get-Content -LiteralPath $rp -Raw | ConvertFrom-Json
+            @($report.accepted.unit) -join ',' | Should-Be ($report.units.Unit -join ',')
+            $report.units.Unit -join ',' | Should-BeLikeString "$($Units[$i])*"
+            @($report.accepted).Count | Should-Be 1
+        }
+    }
+
     It 'still judges a baseline entry for an untouched unit in a changed file' {
         $bl = Join-Path $script:d168 "bl-$([System.Guid]::NewGuid().ToString('N')).json"
         InD168 { Test-PSComplexity -Path . @script:d168Ceil -BaselineFile $bl -UpdateBaseline } | Should-BeTrue
@@ -2075,6 +2105,24 @@ Describe 'a baseline for more, or for another place, than the run (#232, #257)' 
         In232 'pkg' { Test-PSComplexity @script:gate232 -NoConfig -Path ../src -BaselineFile ./moved.json } | Should-BeTrue
         { In232 '.' { Test-PSComplexity @script:gate232 -NoConfig -Path ./pkg/src/a.ps1 -BaselineFile ./pkg/moved.json } } |
             Should-Throw -ExceptionMessage '*: src/a.ps1 Get-Big is recorded but no such unit*'
+    }
+
+    It 'excuses no file of the root after the package its baseline was written in is renamed (#267)' {
+        $old = Join-Path $script:d232 'old'
+        New-Item -ItemType Directory -Path (Join-Path $old 'src') | Out-Null
+        Copy-Item -LiteralPath (Join-Path $script:d232 'src/a.ps1') -Destination (Join-Path $old 'src/a.ps1')
+        In232 'old' { Test-PSComplexity @script:gate232 -NoConfig -Path ./src -BaselineFile ./base.json -UpdateBaseline } | Should-BeTrue
+        Rename-Item -LiteralPath $old -NewName 'new'
+        $file = Join-Path $script:d232 'new/base.json'
+        foreach ($update in $false, $true) {
+            { In232 '.' { Test-PSComplexity @script:gate232 -NoConfig -Path ./src/a.ps1 -BaselineFile $file -UpdateBaseline:$update } } |
+                Should-Throw -ExceptionMessage "Cannot use the baseline *base.json : the files it names are relative to '*old', which is not there.*"
+        }
+        # As the message says to: corrected, it holds the package again, and still not the root.
+        (Get-Content -LiteralPath $file -Raw).Replace('"old"', '"new"') | Set-Content -LiteralPath $file
+        In232 'new' { Test-PSComplexity @script:gate232 -NoConfig -Path ./src -BaselineFile ./base.json } | Should-BeTrue
+        { In232 '.' { Test-PSComplexity @script:gate232 -NoConfig -Path ./src/a.ps1 -BaselineFile $file } } |
+            Should-Throw -ExceptionMessage '*new/src/a.ps1 Get-Big is recorded but no such unit*'
     }
 
     It 'follows a file that is renamed, with -AllowNew' {

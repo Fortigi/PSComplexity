@@ -19,7 +19,9 @@ BeforeAll {
 Describe 'the self config' {
     It 'mutates every file in src/' {
         # A new file nobody adds is accepted by a whole run and by the parts, and never mutated.
-        $files = @(Get-ChildItem -LiteralPath (Join-Path $script:repo 'src') -Filter *.ps1 | ForEach-Object { "src/$($_.Name)" })
+        # Subfolders too.
+        $files = @(Get-ChildItem -LiteralPath (Join-Path $script:repo 'src') -File -Recurse | Where-Object Extension -In '.ps1', '.psm1' |
+                ForEach-Object { [System.IO.Path]::GetRelativePath($script:repo, $_.FullName).Replace('\', '/') })
         (@($script:base.mutate | Sort-Object) -join "`n") | Should-Be (@($files | Sort-Object) -join "`n")
     }
 }

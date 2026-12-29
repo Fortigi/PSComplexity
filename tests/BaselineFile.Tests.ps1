@@ -327,15 +327,17 @@ Describe 'a baseline used from another directory, or spelt another way (#231)' {
         finally { Remove-Item -LiteralPath $other }
     }
 
-    It 'looks for the names when the directory it records is not there, and says so' {
+    It 'refuses a directory that is not there, in the gate and in an update, although the root has the file (#267)' {
+        # Looked for elsewhere, the names would excuse the root's src/A.ps1, which was never recorded.
         $p = Directed (RepoBaseline @(Entry)) 'nowhere'
-        $m = InRepo '.' { Get-PSCxBaselineState @script:gateArgs -Path $p -Unit @(Unit) -WarningVariable warned 3>$null; $script:said = $warned }
-        $m.Count | Should-Be 1
-        [string]$script:said | Should-BeLikeString "The baseline $p names files relative to '*nowhere', which is not there, so*correct `"directory`" in the baseline."
-        # One that is there is no news.
+        $before = Get-Content -LiteralPath $p -Raw
+        $refusal = "Cannot use the baseline $p : the files it names are relative to '*nowhere', which is not there.*correct `"directory`" in the baseline, a path*record a new one."
+        { InRepo '.' { Get-PSCxBaselineState @script:gateArgs -Path $p -Unit @(Unit) } } | Should-Throw -ExceptionMessage $refusal
+        { InRepo '.' { Write-PSCxBaselineFile @script:gateArgs -Path $p -Unit @(Unit) } } | Should-Throw -ExceptionMessage $refusal
+        Get-Content -LiteralPath $p -Raw | Should-Be $before
+        # The same baseline with the directory corrected.
         $p = Directed (RepoBaseline @(Entry)) '.'
-        InRepo '.' { $null = Get-PSCxBaselineState @script:gateArgs -Path $p -Unit @(Unit) -WarningVariable warned 3>$null; $script:said = $warned }
-        @($script:said).Count | Should-Be 0
+        (InRepo '.' { Get-PSCxBaselineState @script:gateArgs -Path $p -Unit @(Unit) }).Count | Should-Be 1
     }
 
     It 'refuses a directory that is not one path, in the gate and in an update' {
@@ -360,7 +362,7 @@ Describe 'a baseline used from another directory, or spelt another way (#231)' {
         $p = Directed (RepoBaseline @((Entry -File 'A.ps1'), (Entry -File 'z.ps1'))) 'src'
         InRepo '.' { Write-PSCxBaselineFile @script:gateArgs -Path $p -Unit @(Unit) -WarningVariable warned 3>$null; $script:said = $warned }
         FilesIn $p | Should-Be 'A.ps1'
-        [string]$script:said | Should-Be 'Dropping the entries of src/z.ps1: not there any more, or excluded by the config.'
+        [string]$script:said | Should-BeLikeString "Dropping the entries of src/z.ps1: not there, or excluded by the config. The files the baseline names were looked up from '*src'."
     }
 
     It 'records nothing outside a repository, and uses nothing recorded' {

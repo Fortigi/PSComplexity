@@ -302,8 +302,39 @@ function Test-PSCxMaybeSameVolume {
     # On one root, the names below it decide.
     if ($Root -eq $Other) { return $false }
     if ((Test-PSCxNetworkRoot -Root $Root) -or (Test-PSCxNetworkRoot -Root $Other)) { return $true }
-    # Two local drive letters: a substituted drive reports the size of the drive behind it.
+    # Two local drive letters. One made with subst is a folder of the drive behind it, and reports that
+    # drive's file system and size.
+    if ((Get-PSCxVolumeFormat -Root $Root) -ne (Get-PSCxVolumeFormat -Root $Other)) { return $false }
+    # Under a folder quota it reports the quota instead of the size, so sizes that differ only count
+    # between two drives that are no such folder (#262).
+    if (-not (Test-PSCxVolumeRoot -Root $Root) -or -not (Test-PSCxVolumeRoot -Root $Other)) { return $true }
     return (Get-PSCxVolumeSize -Root $Root) -eq (Get-PSCxVolumeSize -Root $Other)
+}
+
+function Test-PSCxVolumeRoot {
+    # Whether a drive letter is certain to be a whole volume, and not a folder given a letter by subst.
+    # NTFS marks its own root hidden and system. ReFS and FAT do not, so there it is never certain.
+    [OutputType([bool])]
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [string]$Root)
+    $own = [System.IO.FileAttributes]'Hidden, System'
+    return ((Get-PSCxRootAttribute -Root $Root) -band $own) -eq $own
+}
+
+function Get-PSCxRootAttribute {
+    # The attributes of the directory a drive letter stands for. All of them for a drive that is not there.
+    [OutputType([System.IO.FileAttributes])]
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [string]$Root)
+    return [System.IO.DirectoryInfo]::new($Root).Attributes
+}
+
+function Get-PSCxVolumeFormat {
+    # A drive's file system, or $null for one that is not ready.
+    [OutputType([string])]
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [string]$Root)
+    return [System.IO.DriveInfo]::new($Root).DriveFormat
 }
 
 function Test-PSCxNetworkRoot {
