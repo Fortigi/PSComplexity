@@ -432,10 +432,12 @@ Describe 'the published config schema' {
     }
 
     It 'agrees with the module on <Json>' -ForEach @(
+        # Left out where Test-Json skips `const`, so before PowerShell 7.4: there it accepts this
+        # document. Asked of the cmdlet, not of the version. The module's own check does not use it.
+        if (-not (Test-Json -Json '{"a": 2}' -Schema '{"properties": {"a": {"const": 1}}}' -ErrorAction SilentlyContinue)) { @{ Json = '{"schemaVersion": 2}' } }
         @{ Json = '{"schemaVersion": 1}' }
         @{ Json = '{"$schema": "x", "_c": 1, "schemaVersion": 1, "maxCyclomatic": 1, "maxCognitive": 0, "exclude": ["**/*.g.ps1", "./t/"], "overrides": [{"path": "t", "maxCognitive": 2}], "accept": [{"file": "a.ps1", "unit": "U", "reason": "r"}], "baselineFile": "b.json"}' }
         @{ Json = '{}' }
-        @{ Json = '{"schemaVersion": 2}' }
         @{ Json = '{"schemaVersion": 1, "x": 1}' }
         @{ Json = '{"schemaVersion": 1, "maxCyclomatic": 0}' }
         @{ Json = '{"schemaVersion": 1, "maxCognitive": -1}' }

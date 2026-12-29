@@ -2633,8 +2633,9 @@ Describe 'a Markdown summary (#167)' {
         { Test-PSComplexity -Path $script:mdSrc -NoConfig -MaxCyclomatic 0 } | Should-Throw -ExceptionMessage "*'MaxCyclomatic'*"
         { Test-PSComplexity -Path $script:mdSrc -NoConfig -MaxCognitive (-1) } | Should-Throw -ExceptionMessage "*'MaxCognitive'*"
         Test-PSComplexity -Path $script:mdSrc -NoConfig -MaxCyclomatic 1 -MaxCognitive 0 -ReportPath $report 3>$null | Should-BeFalse
-        $schema = Join-Path (Split-Path -Parent $PSScriptRoot) 'schemas/v1/report.schema.json'
-        Get-Content -LiteralPath $report -Raw | Test-Json -SchemaFile $schema | Should-BeTrue
+        # As text: PowerShell 7.0 has no -SchemaFile.
+        $schema = Get-Content -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) 'schemas/v1/report.schema.json') -Raw
+        Get-Content -LiteralPath $report -Raw | Test-Json -Schema $schema | Should-BeTrue
     }
 
     It 'refuses -CompareTo or -MarkdownTop without -MarkdownPath, before measuring' {

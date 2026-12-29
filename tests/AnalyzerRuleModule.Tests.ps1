@@ -2,10 +2,15 @@
 # found, warns once per unit over the ceiling, and names itself. What a finding is, and the
 # verdict, is tests/AnalyzerRule.Tests.ps1.
 #
-# Skipped where PSScriptAnalyzer is not installed. CI installs it for the lint gate.
+# Skipped where PSScriptAnalyzer is not installed. CI installs it for the lint gate. Skipped too in a
+# compatibility leg whose PowerShell cannot load it: the pinned version needs 7.4.6. Anywhere else a
+# PSScriptAnalyzer that does not load is a failure.
 
 BeforeDiscovery {
     $script:noAnalyzer = $null -eq (Get-Module -ListAvailable PSScriptAnalyzer)
+    if ($env:PSCX_COMPAT_LEG -and -not $script:noAnalyzer) {
+        try { Import-Module PSScriptAnalyzer } catch { $script:noAnalyzer = $true }
+    }
 }
 
 BeforeAll {

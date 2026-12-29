@@ -426,9 +426,10 @@ Describe 'the pins file itself' {
             $minors | Should-ContainCollection $m -Because "no leg covers PowerShell $m"
         }
     }
-    It 'exempts from the PowerShell legs only the PowerShell this runner ships' -Skip:($env:GITHUB_ACTIONS -ne 'true') {
+    It 'exempts from the PowerShell legs only the PowerShell this runner ships' -Skip:($env:GITHUB_ACTIONS -ne 'true' -or $env:PSCX_COMPAT_LEG) {
         # The exemption's REASON is that the ordinary suite already runs under that minor -- true
-        # only on the runner, so only checked there. Every CI leg runs this suite, so the first PR
+        # only on the runner, so only checked there, and not in a compatibility leg, which runs this
+        # suite under a downloaded PowerShell. Every leg of `gates` runs this suite, so the first PR
         # after the runner image moves fails here, naming the cause, instead of the old minor
         # losing all coverage while the weekly watcher stays quiet.
         $pins = Get-Content (Join-Path (Split-Path -Parent $PSScriptRoot) '.github/pins.env')
@@ -604,6 +605,50 @@ Describe 'Get-PSCxPesterLegFault' {
     ) {
         # More lines than the first, which must not hide it.
         Get-PSCxPesterLegFault -Version 5.7.1 -ExitCode $Code -Output @('STARTED 7.6.0', 'another line') | Should-BeLikeString $Like
+    }
+}
+
+Describe 'Get-PSCxSuiteLegFault' {
+    It 'has nothing to say about a suite that passed' {
+        Get-PSCxSuiteLegFault -Version 7.0.13 -ExitCode 0 -Output @('STARTED 7.0.13', '  PowerShell 7.0.13: 9 tests passed, 1 skipped, in 3 s.') | Should-BeNull
+    }
+
+    It 'refuses a run that ended without its last line, whatever its exit code says' {
+        Get-PSCxSuiteLegFault -Version 7.0.13 -ExitCode 0 -Output @('STARTED 7.0.13', 'a warning') | Should-BeLikeString '*the suite stopped before its end*'
+    }
+
+    It 'refuses a PowerShell that is not the version it was asked for' {
+        Get-PSCxSuiteLegFault -Version 7.5.13 -ExitCode 0 -Output @('STARTED 7.7.1', '  PowerShell 7.7.1: 9 tests passed, 1 skipped, in 3 s.') |
+            Should-BeLikeString 'PowerShell 7.5.13: the PowerShell that ran is another version (STARTED 7.7.1)*'
+    }
+
+    It 'blames neither the module nor the tests when PowerShell ran nothing, whatever its exit code' {
+        foreach ($code in 0, 1, 134) {
+            Get-PSCxSuiteLegFault -Version 7.0.13 -ExitCode $code -Output @('No usable version of libssl was found') |
+                Should-Be "PowerShell 7.0.13: it ended with exit code $code before it ran a line of the suite, so nothing was proven. Not a module failure."
+        }
+    }
+
+    It 'tells a failed test from a Pester that did not work' {
+        Get-PSCxSuiteLegFault -Version 7.0.13 -ExitCode 1 -Output @('STARTED 7.0.13') | Should-Be "PowerShell 7.0.13: this project's own tests fail on it. They are named above."
+        Get-PSCxSuiteLegFault -Version 7.0.13 -ExitCode 2 -Output @('STARTED 7.0.13') | Should-BeLikeString '*Pester could not run the suite on it (exit code 2)*Not a module failure.'
+    }
+}
+
+Describe 'Get-PSCxSuiteGapFault' {
+    It 'accepts the listed tests before 7.4, and nowhere else' {
+        Get-PSCxSuiteGapFault -Version 7.3.12 -HostPassed 'a', 'b' -LegPassed 'a' -Gap 'b' | Should-BeNull
+        Get-PSCxSuiteGapFault -Version 7.4.22 -HostPassed 'a', 'b' -LegPassed 'a' -Gap 'b' | Should-BeLikeString 'PowerShell 7.4.22: 1 test(s) that pass on this host were skipped or not found: b. *'
+        Get-PSCxSuiteGapFault -Version 7.4.22 -HostPassed 'a', 'b' -LegPassed 'b', 'a' -Gap 'b' | Should-BeNull
+    }
+
+    It 'names a test that is lost and not listed' {
+        Get-PSCxSuiteGapFault -Version 7.3.12 -HostPassed 'a', 'b', 'c' -LegPassed 'a' -Gap 'b' | Should-BeLikeString '*1 test(s)*not found: c. *'
+    }
+
+    It 'refuses a listed test that passes after all, and a host on which nothing passed' {
+        Get-PSCxSuiteGapFault -Version 7.3.12 -HostPassed 'a', 'b' -LegPassed 'a', 'b' -Gap 'b' | Should-BeLikeString '*do pass on it: b. *'
+        Get-PSCxSuiteGapFault -Version 7.3.12 -HostPassed @() -LegPassed @() | Should-BeLikeString '*nothing to compare with*'
     }
 }
 
@@ -835,22 +880,14 @@ Describe 'Get-PSCxGatePlan' {
         }
     }
 
-    It 'skips self-mutation, and only it, for a test file that covers nothing' {
-        # The two gates read different things, so one plan answers each separately.
-        $p = Plan @('tests/GateDecisions.Tests.ps1', 'tools/Test-PSCxPackage.ps1')
+    It 'skips self-mutation, and only it, for <_>' -ForEach @(
+        'tests/GateDecisions.Tests.ps1', 'tools/Test-PSCxPackage.ps1', 'tools/Test-PSCxPesterCompatibility.ps1', 'tools/Test-PSCxPowerShellCompatibility.ps1'
+    ) {
+        # The two gates read different things. The compatibility legs run every test, on PowerShell
+        # versions the author of a test does not have, and the tests run scripts from tools/.
+        $p = Plan @($_)
         Should-BeFalse -Actual $p.SelfMutation
-        Should-BeFalse -Actual $p.Compatibility
-        $p = Plan @('tests/Policy.Tests.ps1')
-        Should-BeTrue -Actual $p.SelfMutation
-        Should-BeFalse -Actual $p.Compatibility
-    }
-
-    It 'runs compatibility, and only it, for the scripts the compatibility legs execute' {
-        foreach ($f in 'tools/Test-PSCxPesterCompatibility.ps1', 'tools/Test-PSCxPowerShellCompatibility.ps1') {
-            $p = Plan @($f)
-            Should-BeFalse -Actual $p.SelfMutation -Because "$f is not run by self-mutation"
-            Should-BeTrue -Actual $p.Compatibility -Because "$f is run by the compatibility legs"
-        }
+        Should-BeTrue -Actual $p.Compatibility
     }
 
     It 'runs self-mutation for the scripts that divide it and judge it' {

@@ -538,6 +538,63 @@ function Get-PSCxPesterLegFault {
     return "Pester ${Version}: PSComplexity does not work correctly under it (exit code $ExitCode)."
 }
 
+function Get-PSCxSuiteLegFault {
+    # Why this project's own suite does not count as passed on one PowerShell, or $null when it does.
+    # The exit codes are the child's own: 1 is a failed test, 2 a Pester that did not work there.
+    [OutputType([string])]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [string]$Version,
+        [Parameter(Mandatory)] [int]$ExitCode,
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [AllowNull()] [AllowEmptyString()] [object[]]$Output
+    )
+    if (-not (Test-PSCxChildStarted -Output $Output)) {
+        return "PowerShell ${Version}: it ended with exit code $ExitCode before it ran a line of the suite, so nothing was proven. Not a module failure."
+    }
+    # The folder a runtime is in says which version it should be, not which one it is.
+    if (@($Output | Where-Object { [string]$_ -ceq "STARTED $Version" }).Count -eq 0) {
+        return "PowerShell ${Version}: the PowerShell that ran is another version ($(@($Output | Where-Object { [string]$_ -match '^STARTED ' })[0])), so nothing was proven. Delete the downloaded runtimes and run again."
+    }
+    if ($ExitCode -eq 0) {
+        # A test that ends the process also gives exit code 0. The child writes this line after the last test.
+        if (@($Output | Where-Object { [string]$_ -match '^  PowerShell \S+: \d+ tests passed' }).Count -gt 0) { return $null }
+        return "PowerShell ${Version}: the suite stopped before its end, although the exit code is 0. A test may have ended the process."
+    }
+    if ($ExitCode -eq 1) { return "PowerShell ${Version}: this project's own tests fail on it. They are named above." }
+    return "PowerShell ${Version}: Pester could not run the suite on it (exit code $ExitCode), so nothing was proven. Not a module failure."
+}
+
+# The tests that cannot pass before PowerShell 7.4, each because of a tool and not because of the module.
+$script:PSCxOlderHostGap = @(
+    # Test-Json skips `const` and `if` there.
+    'the published config schema.agrees with the module on {"schemaVersion": 2}'
+    'the published report schema.refuses a measurement report that carries a verdict'
+    # The pinned PSScriptAnalyzer does not load there.
+    'the PSScriptAnalyzer rule module.warns once, on the unit over the ceiling, under its own rule name'
+)
+
+function Get-PSCxSuiteGapFault {
+    # The tests that passed on this host and not on one other PowerShell, or $null when there is none
+    # besides the listed ones. A leg without a failed test can still have skipped one, or never found it.
+    [OutputType([string])]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [version]$Version,
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [string[]]$HostPassed,
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [string[]]$LegPassed,
+        [AllowEmptyCollection()] [string[]]$Gap = $script:PSCxOlderHostGap
+    )
+    if ($HostPassed.Count -eq 0) { return "PowerShell ${Version}: no test passed on this host, so there was nothing to compare with." }
+    $known = $Version -lt [version]'7.4' ? $Gap : @()
+    $lost = @($HostPassed | Where-Object { $_ -cnotin $LegPassed -and $_ -cnotin $known } | Select-Object -Unique)
+    if ($lost) {
+        return "PowerShell ${Version}: $($lost.Count) test(s) that pass on this host were skipped or not found: $($lost -join '; '). If the reason is a tool, list the test in `$script:PSCxOlderHostGap in tools/ReleaseDecisions.ps1."
+    }
+    $back = @($known | Where-Object { $_ -cin $LegPassed })
+    if ($back) { return "PowerShell ${Version}: `$script:PSCxOlderHostGap lists test(s) that do pass on it: $($back -join '; '). Take them off the list." }
+    return $null
+}
+
 function Get-PSCxProcessStateFault {
     # Why a suite run must be treated as having leaked, or $null when it has not.
     #
@@ -602,10 +659,9 @@ function Test-PSCxSkipSafePath {
     .DESCRIPTION
         SelfMutation runs the module from its manifest against the covering suites the self config
         maps, so every OTHER test file is outside what it reads, and so is tools/ except the files
-        that divide the run, judge it or decide whether it starts. Compatibility runs the
-        two compatibility scripts, which build their fixtures themselves and dot-source the decisions
-        file, so tests/ is outside it and only those files and the plan's own script under
-        tools/ are inside.
+        that divide the run, judge it or decide whether it starts. Compatibility runs the whole
+        suite on every other PowerShell, and the suite runs scripts from tools/, so only what no gate
+        reads is outside it.
 
         Neither list mentions src/, schemas/, the manifest, the root module, pins.env or ci.yml,
         which is the point: those are not safe for either gate, so they run it.
@@ -625,8 +681,7 @@ function Test-PSCxSkipSafePath {
         if ($p -match '^tools/') { return $p -notmatch '^tools/(MutationParts|Invoke-PSCxMutationPart|ReleaseDecisions|Get-PSCxGatePlan)\.ps1$' }
         return ($p -match '^tests/') -and ($p -notin $CoveringSuite)
     }
-    if ($p -match '^tests/') { return $true }
-    return ($p -match '^tools/') -and ($p -notmatch '^tools/(Test-PSCx(PowerShell|Pester)Compatibility|ReleaseDecisions|Get-PSCxGatePlan)\.ps1$')
+    return $false
 }
 
 function Get-PSCxGatePlan {
@@ -835,15 +890,15 @@ function Get-PSCxSwallowedFailureFault {
 
 # The steps of ci.yml that may be skipped, and the exact condition each may have.
 $script:PSCxStepCondition = @{
-    'Cache downloaded PowerShell runtimes'                                     = "matrix.os == 'windows-latest' && steps.plan.outputs.compatibility != 'false'"
-    'PowerShell compatibility (every supported PowerShell, one leg per minor)' = "matrix.os == 'windows-latest' && steps.plan.outputs.compatibility != 'false'"
+    'Cache downloaded PowerShell runtimes'                                     = "steps.plan.outputs.compatibility != 'false'"
+    'PowerShell compatibility (every supported PowerShell, one leg per minor)' = "steps.plan.outputs.compatibility != 'false'"
     'Pester compatibility (every supported Pester, one leg per minor)'         = "steps.plan.outputs.compatibility != 'false'"
     'Self-assess (PSMutant mutation testing, one part)'                        = "steps.plan.outputs.selfmutation != 'false'"
 }
 
 # The steps each job of ci.yml must have. A step that is gone fails nothing.
 $script:PSCxRequiredStep = @{
-    gates    = @(
+    gates      = @(
         'Gate plan (which expensive gates this change can affect)'
         'Module manifest is valid + imports'
         'CI parity (the capabilities both repos share)'
@@ -852,14 +907,17 @@ $script:PSCxRequiredStep = @{
         'Tests (reference scores + self-complexity gate)'
         'Order independence (the suite, reversed)'
         'Coverage gate (100%)'
-        'PowerShell compatibility (every supported PowerShell, one leg per minor)'
         'Pester compatibility (every supported Pester, one leg per minor)'
     )
-    mutation = @(
+    mutation   = @(
         'Gate plan (which expensive gates this change can affect)'
         'Self-assess (PSMutant mutation testing, one part)'
     )
-    test     = @('Every job passed')
+    powershell = @(
+        'Gate plan (which expensive gates this change can affect)'
+        'PowerShell compatibility (every supported PowerShell, one leg per minor)'
+    )
+    test       = @('Every job passed')
 }
 
 function ConvertFrom-PSCxYamlScalar {
