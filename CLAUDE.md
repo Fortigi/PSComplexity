@@ -68,7 +68,7 @@ two machines by source file:
   nothing else.** Those are the two legs of the last job, and each checks every other job on both
   operating systems. A new job goes in its `needs`; anything but `success` fails it, so a planned skip
   skips STEPS and never a job. `tools/Test-PSCxJobResult.ps1` also reads `ci.yml` itself and refuses a
-  job missing from `needs` or written in a form it cannot read, `continue-on-error`, `exclude` in a
+  job missing from `needs` or written in a form it cannot read, `continue-on-error`, a `shell` other than `pwsh`, `exclude` in a
   matrix, an `os` matrix that lacks a system or does not run on `matrix.os`, a step that does nothing,
   steps at a depth its rules do not read, a step `if:` that
   `$script:PSCxStepCondition` does not list, a missing step that `$script:PSCxRequiredStep` does, a

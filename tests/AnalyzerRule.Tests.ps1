@@ -150,6 +150,21 @@ Describe 'the same verdict as the gate' {
 }
 
 Describe 'Get-PSCxRuleBaseline' {
+    It 'is an empty map when two directories can be meant, in a copy without .git (#269)' {
+        $repo = NewRepo
+        Remove-Item -LiteralPath (Join-Path $repo '.git') -Recurse -Force
+        New-Item -ItemType Directory -Path (Join-Path $repo 'pkg') | Out-Null
+        $file = Join-Path $repo 'pkg/baseline.json'
+        [ordered]@{
+            schemaVersion = Get-PSCxBaselineSchemaVersion; metricVersion = Get-PSCxMetricVersion; generatedAt = '2026-01-01T00:00:00Z'; directory = '.'
+            units = @([ordered]@{ file = 'src/a.ps1'; unit = 'Big'; cyclomatic = 8; cognitive = 17 })
+        } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $file -Encoding utf8
+        (Get-PSCxRuleBaseline -Path $file -PathComparison Ordinal).Count | Should-Be 1
+        New-Item -ItemType Directory -Path (Join-Path $repo 'pkg/src') | Out-Null
+        Copy-Item -LiteralPath (Join-Path $repo 'src/a.ps1') -Destination (Join-Path $repo 'pkg/src/a.ps1')
+        (Get-PSCxRuleBaseline -Path $file -PathComparison Ordinal).Count | Should-Be 0
+    }
+
     It 'is an empty map without a path' {
         $m = Get-PSCxRuleBaseline -Path '' -PathComparison Ordinal
         Should-BeTrue -Actual ($m -is [hashtable])

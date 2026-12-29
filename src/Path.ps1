@@ -251,6 +251,33 @@ function Get-PSCxNameBase {
     }
 }
 
+function Get-PSCxHoldingDirectory {
+    # Every directory that holds one of the named files: of Root, Start and all directories above Start,
+    # each once under whatever name. For telling whether more than one can be meant.
+    [OutputType([string])]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [AllowEmptyString()] [string[]]$Name,
+        [Parameter(Mandatory)] [string]$Start,
+        [Parameter(Mandatory)] [string]$Root,
+        [Parameter(Mandatory)] [System.StringComparison]$PathComparison
+    )
+    $known = [System.Collections.Generic.Dictionary[string, string]]::new()
+    $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::FromComparison($PathComparison))
+    $relative = @($Name | Where-Object { $_ -and -not [System.IO.Path]::IsPathRooted($_) } | Select-Object -Unique)
+    $directory = $Root
+    $next = $Start
+    while ($directory) {
+        if ($seen.Add((Get-PSCxRealPath -Path $directory -Known $known))) {
+            foreach ($n in $relative) {
+                if ([System.IO.File]::Exists((Resolve-PSCxWrittenPath -Path $n -Root $directory))) { $directory; break }
+            }
+        }
+        $directory = $next
+        if ($next) { $next = Split-Path -Parent $next }
+    }
+}
+
 function Get-PSCxDirectoryAbove {
     # A directory and the ones above it, up to the repository root. Outside a repository only itself.
     [OutputType([string])]
@@ -303,8 +330,9 @@ function Test-PSCxMaybeSameVolume {
     if ($Root -eq $Other) { return $false }
     if ((Test-PSCxNetworkRoot -Root $Root) -or (Test-PSCxNetworkRoot -Root $Other)) { return $true }
     # Two local drive letters. One made with subst is a folder of the drive behind it, and reports that
-    # drive's file system and size.
+    # drive's file system, label and size.
     if ((Get-PSCxVolumeFormat -Root $Root) -ne (Get-PSCxVolumeFormat -Root $Other)) { return $false }
+    if ((Get-PSCxVolumeLabel -Root $Root) -ne (Get-PSCxVolumeLabel -Root $Other)) { return $false }
     # Under a folder quota it reports the quota instead of the size, so sizes that differ only count
     # between two drives that are no such folder (#262).
     if (-not (Test-PSCxVolumeRoot -Root $Root) -or -not (Test-PSCxVolumeRoot -Root $Other)) { return $true }
@@ -313,7 +341,8 @@ function Test-PSCxMaybeSameVolume {
 
 function Test-PSCxVolumeRoot {
     # Whether a drive letter is certain to be a whole volume, and not a folder given a letter by subst.
-    # NTFS marks its own root hidden and system. ReFS and FAT do not, so there it is never certain.
+    # NTFS marks its own root hidden and system. ReFS and FAT do not, so there it is never certain. A
+    # folder somebody marked the same way passes for a volume, which nothing here can see.
     [OutputType([bool])]
     [CmdletBinding()]
     param([Parameter(Mandatory)] [string]$Root)
@@ -327,6 +356,14 @@ function Get-PSCxRootAttribute {
     [CmdletBinding()]
     param([Parameter(Mandatory)] [string]$Root)
     return [System.IO.DirectoryInfo]::new($Root).Attributes
+}
+
+function Get-PSCxVolumeLabel {
+    # The name a drive was given, empty when it was given none, or $null for one that is not ready.
+    [OutputType([string])]
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [string]$Root)
+    return [System.IO.DriveInfo]::new($Root).VolumeLabel
 }
 
 function Get-PSCxVolumeFormat {

@@ -127,6 +127,17 @@ Describe 'Wait-PSCxCiRun.ps1' {
             Should-Throw -ExceptionMessage "CI run 3 did not pass: the run is 'success', test (ubuntu-latest) is '', test (windows-latest) is ''. Not publishing abc."
     }
 
+    It 'comes before the step that publishes, and before the ones that prepare it' {
+        $line = @(Get-Content -LiteralPath (Join-Path $script:repo '.github/workflows/publish.yml'))
+        $at = @(foreach ($name in 'Require CI to have passed for this commit', 'Stage the module', 'Publish to PSGallery') {
+                [array]::IndexOf($line, "      - name: $name")
+            })
+        $at[0] | Should-BeGreaterThan -1
+        $at[1] | Should-BeGreaterThan $at[0]
+        $at[2] | Should-BeGreaterThan $at[1]
+        @($line | Where-Object { $_ -match '^\s+Publish-Module ' -and [array]::IndexOf($line, $_) -lt $at[2] }).Count | Should-Be 0
+    }
+
     It 'is given a job that lasts longer than its own limit' {
         # Otherwise the job ends first, with a cancelled run that names no reason.
         $param = (Get-Command $script:wait).ScriptBlock.Ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'LimitMinutes' }

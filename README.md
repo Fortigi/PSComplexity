@@ -417,8 +417,13 @@ they are in the file. A refusal says which directory the names were looked up fr
 When the folder in `directory` is not there, the gate and `-UpdateBaseline` refuse the baseline. After
 renaming that folder, correct `directory` in the file.
 
-A baseline written before 0.8.1 has no `directory` and keeps working. Outside a repository it is left
-empty. The gate then takes the first directory that holds any of its files: the one it runs in, then the baseline's own and the ones above it,
+In a copy without `.git`, such as an unpacked zip, the root of the repository is not known. The gate then
+takes the folder whose path ends as `directory` says, or the only one that holds the baseline's files. When
+two folders can be meant, it refuses the baseline: keep `.git` in the copy, or make an empty folder of that
+name in its root.
+
+A baseline written before 0.8.1 has no `directory` and keeps working. One first written
+outside a repository has an empty one. The gate then takes the first directory that holds any of its files: the one it runs in, then the baseline's own and the ones above it,
 up to the repository root. When a package and the root have a file of the same name, that can be the wrong
 one. Run `-UpdateBaseline` once, from the directory the baseline was written in, to record it.
 

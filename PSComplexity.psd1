@@ -22,6 +22,7 @@
             ReleaseNotes = 'PSComplexity 0.8.2
 
 - A baseline whose recorded directory is gone is refused.
+- In a copy without .git, the directory a baseline records is used too.
 - A changed file on a subst drive with a folder quota is no longer passed over.
 - The warning about dropped baseline entries says where the files were looked up.
 

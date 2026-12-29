@@ -428,6 +428,8 @@ Describe 'Test-PSCxMaybeSameVolume (#244)' {
         Mock Get-PSCxDriveType { $Root -eq 'N:\' ? [System.IO.DriveType]::Network : [System.IO.DriveType]::Fixed }
         # As Windows gives them: S:\ and T:\ are folders with a letter, R:\ and U:\ are ReFS.
         Mock Get-PSCxVolumeFormat { $Root -in 'R:\', 'U:\' ? 'ReFS' : 'NTFS' }
+        # E:\ is a drive with a name of its own.
+        Mock Get-PSCxVolumeLabel { $Root -eq 'E:\' ? 'Data' : '' }
         Mock Get-PSCxRootAttribute { [System.IO.FileAttributes]($Root -in 'R:\', 'U:\', 'S:\', 'T:\' ? 'Directory' : 'Hidden, System, Directory') }
     }
 
@@ -474,6 +476,13 @@ Describe 'Test-PSCxMaybeSameVolume (#244)' {
         Test-PSCxMaybeSameVolume -Root 'R:\' -Other 'U:\' | Should-BeTrue
     }
 
+    It 'tells a drive apart by its label from a folder with a letter, and from another drive (#270)' {
+        Mock Get-PSCxVolumeSize { 5 }
+        Test-PSCxMaybeSameVolume -Root 'S:\' -Other 'E:\' | Should-BeFalse
+        Test-PSCxMaybeSameVolume -Root 'E:\' -Other 'C:\' | Should-BeFalse
+        Test-PSCxMaybeSameVolume -Root 'S:\' -Other 'C:\' | Should-BeTrue
+    }
+
     It 'takes only a root marked hidden and system for a whole volume: <Attribute>' -ForEach @(
         @{ Attribute = 'Hidden, System, Directory'; Whole = $true }
         @{ Attribute = 'Hidden, Directory'; Whole = $false }
@@ -491,6 +500,7 @@ Describe 'Test-PSCxMaybeSameVolume (#244)' {
         try {
             Mock Get-PSCxRootAttribute { [System.IO.DirectoryInfo]::new($Root).Attributes }
             Mock Get-PSCxVolumeFormat { [System.IO.DriveInfo]::new($Root).DriveFormat }
+            Mock Get-PSCxVolumeLabel { [System.IO.DriveInfo]::new($Root).VolumeLabel }
             Mock Get-PSCxVolumeSize { $Root[0] }
             Test-PSCxMaybeSameVolume -Root "${free}:\" -Other ([System.IO.Path]::GetPathRoot($script:work)) | Should-BeTrue
             Test-PSCxVolumeRoot -Root "$env:SystemDrive\" | Should-BeTrue
@@ -503,10 +513,40 @@ Describe 'Test-PSCxMaybeSameVolume (#244)' {
     }
 }
 
-Describe 'Get-PSCxVolumeFormat and Get-PSCxRootAttribute (#262)' {
+Describe 'Get-PSCxHoldingDirectory (#269)' {
+    It 'gives every directory from the start up that holds a name, and the run''s own' {
+        $root = NewTree 'src/a.ps1', 'pkg/src/a.ps1', 'pkg/ci/x', 'other/src/b.ps1'
+        $names = @{ Name = 'src/none.ps1', 'src/a.ps1', '', (Join-Path $root 'other/src/b.ps1'); Start = (Join-Path $root 'pkg/ci'); PathComparison = $script:PathCmp }
+        @(Get-PSCxHoldingDirectory @names -Root (Join-Path $root 'other')) | Should-BeCollection @((Join-Path $root 'pkg'), $root)
+        # The run's own first, and once, under a linked name too.
+        @(Get-PSCxHoldingDirectory @names -Root $root) | Should-BeCollection @($root, (Join-Path $root 'pkg'))
+        $link = Join-Path $root 'lnk'
+        New-Item -ItemType ($IsWindows ? 'Junction' : 'SymbolicLink') -Path $link -Target (Join-Path $root 'pkg') | Out-Null
+        @(Get-PSCxHoldingDirectory @names -Root $link) | Should-BeCollection @($link, $root)
+    }
+
+    It 'compares directories as the file system does' {
+        $root = NewTree 'src/a.ps1'
+        $names = @{ Name = @('src/a.ps1'); Start = $root; Root = $root.ToUpperInvariant() }
+        Mock Resolve-PSCxWrittenPath { Join-Path $script:oneTree 'src/a.ps1' }
+        $script:oneTree = $root
+        $one = @(Get-PSCxHoldingDirectory @names -PathComparison OrdinalIgnoreCase).Count
+        @(Get-PSCxHoldingDirectory @names -PathComparison Ordinal).Count | Should-BeGreaterThan $one
+    }
+
+    It 'gives nothing when no directory holds a name' {
+        $root = NewTree 'src/a.ps1'
+        @(Get-PSCxHoldingDirectory -Name 'src/none.ps1' -Start $root -Root $root -PathComparison $script:PathCmp).Count | Should-Be 0
+        @(Get-PSCxHoldingDirectory -Name @() -Start $root -Root $root -PathComparison $script:PathCmp).Count | Should-Be 0
+    }
+}
+
+Describe 'Get-PSCxVolumeFormat, Get-PSCxVolumeLabel and Get-PSCxRootAttribute (#262)' {
     It 'are what the system says about the drive and its directory' {
         $root = [System.IO.Path]::GetPathRoot($script:work)
-        Get-PSCxVolumeFormat -Root $root | Should-Be ([System.IO.DriveInfo]::GetDrives() | Where-Object Name -EQ $root).DriveFormat
+        $drive = [System.IO.DriveInfo]::GetDrives() | Where-Object Name -EQ $root
+        Get-PSCxVolumeFormat -Root $root | Should-Be $drive.DriveFormat
+        Get-PSCxVolumeLabel -Root $root | Should-Be $drive.VolumeLabel
         Get-PSCxRootAttribute -Root $script:work | Should-Be ([System.IO.File]::GetAttributes($script:work))
     }
 }
