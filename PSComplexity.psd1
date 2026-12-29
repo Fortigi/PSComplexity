@@ -1,6 +1,6 @@
 @{
     RootModule           = 'PSComplexity.psm1'
-    ModuleVersion        = '0.8.0'
+    ModuleVersion        = '0.8.1'
     GUID                 = '961aa886-4f8e-40c0-9d25-68fd4c52e69f'
     Author               = 'Fortigi'
     CompanyName          = 'Fortigi'
@@ -19,15 +19,13 @@
             Tags         = @('complexity', 'cyclomatic', 'cognitive', 'code-quality', 'ast', 'metrics', 'maintainability', 'lint', 'ci')
             LicenseUri   = 'https://github.com/Fortigi/PSComplexity/blob/main/LICENSE'
             ProjectUri   = 'https://github.com/Fortigi/PSComplexity'
-            ReleaseNotes = 'PSComplexity 0.8.0
+            ReleaseNotes = 'PSComplexity 0.8.1
 
-- Measuring is faster, and every score stays the same.
-- A baseline now works from any directory in the repository.
-- A file name can be written in any usual way, everywhere.
-- The gate no longer passes over a change that is named by another path than the gate uses.
-- A report on changed lines lists only the acceptances it used.
+- -UpdateBaseline no longer drops the entries of files it did not read.
+- A package''s baseline works from the repository root when the root has a file of the same name.
+- A changed file on a mapped drive with a disk quota is no longer passed over.
 
-Full release notes: https://github.com/Fortigi/PSComplexity/releases/tag/v0.8.0'
+Full release notes: https://github.com/Fortigi/PSComplexity/releases/tag/v0.8.1'
         }
     }
 }

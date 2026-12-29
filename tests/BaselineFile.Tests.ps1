@@ -268,7 +268,7 @@ Describe 'a baseline used from another directory, or spelt another way (#231)' {
     It 'still refuses a unit that is gone, without blaming the directory' {
         $p = RepoBaseline @((Entry), (Entry -Name 'Ghost'))
         { InRepo 'src' { Get-PSCxBaselineState @script:gateArgs -Path $p -Unit @(Unit -File 'A.ps1') } } |
-            Should-Throw -ExceptionMessage 'The baseline * does not describe this run: A.ps1 Ghost is recorded but no such unit was measured*being gated. A ratchet that has*'
+            Should-Throw -ExceptionMessage "The baseline * does not describe this run: A.ps1 Ghost is recorded but no such unit was measured*being gated. The files it names were looked up from '*repo'. A ratchet that has*"
     }
 
     It 'says where it looked when none of the files is there' {
@@ -299,6 +299,60 @@ Describe 'a baseline used from another directory, or spelt another way (#231)' {
         $new = Join-Path $script:blRepo 'ci/new.json'
         InRepo 'src' { Write-PSCxBaselineFile @script:gateArgs -Path $new -Unit @(Unit -File 'A.ps1') }
         FilesIn $new | Should-Be 'A.ps1'
+    }
+}
+
+Describe 'an update that did not read every file of the baseline (#232)' {
+    BeforeAll {
+        $script:lossRepo = [System.IO.Path]::GetFullPath((Join-Path $script:blWork 'loss'))
+        New-Item -ItemType Directory -Path (Join-Path $script:lossRepo '.git'), (Join-Path $script:lossRepo 'src'), (Join-Path $script:lossRepo 'tests') -Force | Out-Null
+        foreach ($f in 'src/A.ps1', 'tests/T.ps1', 'tests/U.ps1') { Set-Content -LiteralPath (Join-Path $script:lossRepo $f) -Value '1' }
+        function script:Update {
+            # The baseline after an update from the repository's root that read src/A.ps1 only.
+            param($Units, [string[]]$Excluded = @(), [int]$Metric = 1, [string]$From = '.')
+            $script:lossFile = Join-Path $script:lossRepo "bl-$([System.Guid]::NewGuid().ToString('N')).json"
+            Move-Item -LiteralPath (Baseline -Units $Units -Metric $Metric) -Destination $script:lossFile
+            $script:lossBefore = Get-Content -LiteralPath $script:lossFile -Raw
+            Push-Location (Join-Path $script:lossRepo $From)
+            try {
+                Write-PSCxBaselineFile -PathComparison $script:PathCmp -Path $script:lossFile -Unit @(Unit) -Accept @() `
+                    -MaxCyclomatic 15 -MaxCognitive 15 -MetricVersion 1 -Excluded $Excluded
+            }
+            finally { Pop-Location }
+            return (Get-Content -LiteralPath $script:lossFile -Raw | ConvertFrom-Json).units.file -join '|'
+        }
+    }
+
+    It 'is refused, naming each file once and leaving the baseline as it was' {
+        { Update @((Entry), (Entry -File 'tests/T.ps1'), (Entry -File 'tests/T.ps1' -Name 'Other'), (Entry -File 'tests/U.ps1')) } |
+            Should-Throw -ExceptionMessage "Refusing to update *: this run did not read tests/T.ps1; tests/U.ps1, and the update would drop*for them. The files it names were looked up from '*loss'. Run the update over every path*delete its entries first."
+        Get-Content -LiteralPath $script:lossFile -Raw | Should-Be $script:lossBefore
+    }
+
+    It 'is refused across a metric version change too' {
+        { Update @((Entry), (Entry -File 'tests/T.ps1')) -Metric 99 } | Should-Throw -ExceptionMessage '*did not read tests/T.ps1, and*'
+        Get-Content -LiteralPath $script:lossFile -Raw | Should-Be $script:lossBefore
+    }
+
+    It 'drops the entries of a file that is gone, and of one the config excludes' {
+        Update @((Entry), (Entry -File 'src/Gone.ps1'), (Entry -File 'tests/T.ps1')) -Excluded 'tests/T.ps1' | Should-Be 'src/A.ps1'
+    }
+
+    It 'drops the entry of a file that is gone when it is named by its full path' {
+        # Outside the working directory, where a record keeps its full path.
+        $gone = (Join-Path $script:blWork 'gone.ps1').Replace([System.IO.Path]::DirectorySeparatorChar, '/')
+        Update @(Entry -File $gone) -Metric 99 | Should-Be 'src/A.ps1'
+    }
+
+    It 'is refused when none of the files is found, because the names may belong to another directory' {
+        { Update @(Entry -File 'lib/X.ps1') } |
+            Should-Throw -ExceptionMessage "*did not read lib/X.ps1, and*None of the files it names is there*so run it there. Run the update over*"
+    }
+
+    It 'compares the names as the file system does' {
+        $read = @{ Unit = @(Unit); Excluded = @(); Base = ''; Root = $script:lossRepo }
+        Get-PSCxBaselineLossFault @read -Entry @(Entry -File 'SRC/a.ps1') -PathComparison OrdinalIgnoreCase | Should-BeNull
+        Get-PSCxBaselineLossFault @read -Entry @(Entry -File 'SRC/a.ps1') -PathComparison Ordinal | Should-BeLikeString '*SRC/a.ps1*'
     }
 }
 

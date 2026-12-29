@@ -386,6 +386,11 @@ Each unit added that way is still named in a warning, so the build log says what
 Seeding a baseline, or regenerating one across a metric version change, needs no `-AllowNew`:
 there is nothing to add to.
 
+**Nor does it drop the entries of a file it did not read.** An update records what the run measured, so
+one over `./src` alone would lose every entry for `./tests`. It is refused, naming those files: run it over
+every path the baseline covers. The entries of a file that no longer exists, or that the config excludes,
+are dropped, and if you no longer gate a file for another reason, delete its entries first.
+
 **It is a checkable claim, like an acceptance.** The gate **throws** when an entry stops describing
 the run:
 
@@ -402,10 +407,11 @@ The third row is the ratchet tightening, and it is deliberately a failure rather
 baseline that keeps a number the code no longer needs has quietly stopped being a baseline.
 
 **A baseline works from any directory in the repository.** Its files are named relative to the directory
-the gate ran in when it was written. When none of them is there from where the gate runs now, the gate
-looks from the baseline's own directory upward, to the repository root. So a baseline written from the
-root holds when you run from `src`, and a package in a subfolder can keep its own. `-UpdateBaseline` keeps
-the names as they are in the file. If no file it names is found at all, the refusal says so.
+the gate ran in when it was written. The gate looks for that directory from the baseline's own directory
+upward, to the repository root, and in the directory it runs in now. It takes the one that holds most of
+the files, and in a tie the first of them. So a baseline written from the root holds when you run from
+`src`, and a package in a subfolder can keep its own. `-UpdateBaseline` keeps the names as they are in the
+file. A refusal says which directory the names were looked up from, or that no file was found at all.
 
 **The key is `file` and `unit`, never a line.** A line number moves whenever anything above it is
 edited, and the entry then goes stale although the unit did not change.
@@ -551,7 +557,7 @@ refused, and the fix is to give that directory as a path of its own.
 
 **So is a changed PowerShell file on another drive or network share than your path.** `C:\repo` and
 `\\localhost\C$\repo` can be one folder, and nothing in the names says so. Write both the same way. Two
-drives of a different size are known to be different places.
+local drives of a different size are known to be different places; a mapped network drive counts as a share.
 
 **A filtered run says so.** The gate prints nothing when it passes, so a diff-scoped pass and a
 whole-tree pass would otherwise look identical:

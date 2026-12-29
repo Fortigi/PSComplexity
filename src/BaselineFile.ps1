@@ -17,7 +17,7 @@ function Resolve-PSCxBaselineEntry {
     # written against -- nothing when no file they name is there.
     #
     # An entry's file is relative to the directory the gate ran in when the baseline was written. The
-    # baseline can say that nowhere, so it is looked for: here first, then beside the baseline and up.
+    # baseline can say that nowhere, so it is looked for: Get-PSCxNameBase.
     [OutputType([string])]
     [CmdletBinding()]
     param(
@@ -29,6 +29,21 @@ function Resolve-PSCxBaselineEntry {
     $root = Get-PSCxWorkingRoot
     $start = Split-Path -Parent (Get-PSCxFullPath -Path $Path -Root $root)
     return Resolve-PSCxEntryFile -Entry @($Document.units) -Start $start -Root $root -PathComparison $PathComparison
+}
+
+function Get-PSCxNameBaseHint {
+    # Where a baseline's names were read from, for a refusal to say. Nobody should go looking for a
+    # renamed function when the run is in the wrong directory, or when the names were taken for the
+    # files of another one.
+    [OutputType([string])]
+    [CmdletBinding()]
+    param(
+        # What Resolve-PSCxBaselineEntry found: empty when no file of the baseline is there.
+        [Parameter(Mandatory)] [AllowEmptyString()] [string]$Base
+    )
+    if ($Base) { return "The files it names were looked up from '$Base'. " }
+    return "None of the files it names is there, seen from '$(Get-PSCxWorkingRoot)' or from the " +
+        "baseline's own directory up. They are relative to the directory the gate ran in when it was written, so run it there. "
 }
 
 function Get-PSCxBaselineState {
@@ -68,14 +83,47 @@ function Get-PSCxBaselineState {
     $faults = @($entries | Get-PSCxBaselineFault -Unit $Unit -Accept $Accept `
             -MaxCyclomatic $MaxCyclomatic -MaxCognitive $MaxCognitive -PathComparison $PathComparison -FileCeiling $FileCeiling)
     if ($faults.Count -gt 0) {
-        # No file of the baseline is there: the run is most likely in the wrong directory, and nobody
-        # should go looking for a renamed function.
-        $hint = $base ? '' : ("None of the files it names is there, seen from '$(Get-PSCxWorkingRoot)' or from the " +
-            "baseline's own directory up. They are relative to the directory the gate ran in when it was written, so run it there. ")
-        throw ("The baseline $Path does not describe this run: " + ($faults -join '; ') + '. ' + $hint +
+        throw ("The baseline $Path does not describe this run: " + ($faults -join '; ') + '. ' + (Get-PSCxNameBaseHint -Base $base) +
             'A ratchet that has stopped matching is a suppression list, so it fails here rather than ageing quietly.')
     }
     return Get-PSCxBaselineMap -Entry $entries -PathComparison $PathComparison
+}
+
+function Get-PSCxBaselineLossFault {
+    # Why an update would lose entries it has no answer for, as text. Nothing when it loses none (#232).
+    #
+    # An update writes what the run measured, so an entry for a file the run did not read is left out.
+    # That is right for a file that is gone and for one the config excludes. For any other, a narrower
+    # -Path or a forgotten -Recurse would drop it, and the next whole run would fail on code nobody
+    # touched. Refused, not kept: the gate refuses the same entries when it is given the same paths, so
+    # a kept entry would only move the failure to the next run.
+    [OutputType([string])]
+    [CmdletBinding()]
+    param(
+        # Named as this run's records are.
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [AllowNull()] [object[]]$Entry,
+        # The measured units: every file read has at least its script body.
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [object[]]$Unit,
+        # The files the config left out of this run.
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [AllowEmptyString()] [string[]]$Excluded,
+        # The directory the entries were written against, or empty when none of their files is there.
+        [Parameter(Mandatory)] [AllowEmptyString()] [string]$Base,
+        [Parameter(Mandatory)] [string]$Root,
+        [Parameter(Mandatory)] [System.StringComparison]$PathComparison
+    )
+    $answered = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::FromComparison($PathComparison))
+    foreach ($file in @($Unit | ForEach-Object { [string]$_.File }) + $Excluded) { [void]$answered.Add($file) }
+    $unread = @($Entry | ForEach-Object { [string]$_.file } | Where-Object { $_ -and -not $answered.Contains($_) } | Select-Object -Unique)
+    # With no directory to read the names from, a file that is not there is as likely looked for in the
+    # wrong place as deleted.
+    $lost = @($unread | Where-Object {
+            (-not $Base -and -not [System.IO.Path]::IsPathRooted($_)) -or
+            [System.IO.File]::Exists((Get-PSCxFullPath -Path $_ -Root $Root))
+        })
+    if ($lost.Count -eq 0) { return }
+    return ("this run did not read $($lost -join '; '), and the update would drop the entries the baseline has for them. " +
+        (Get-PSCxNameBaseHint -Base $Base) +
+        'Run the update over every path the baseline covers, with -Recurse for subdirectories. If a file is no longer gated, delete its entries first.')
 }
 
 function Write-PSCxBaselineFile {
@@ -100,6 +148,8 @@ function Write-PSCxBaselineFile {
         [Parameter(Mandatory)] [System.StringComparison]$PathComparison,
         # File -> ceilings, for the files a per-path override reaches (#164). Empty: the run's ceilings.
         [AllowEmptyCollection()] [hashtable]$FileCeiling = @{},
+        # The files the config left out of this run: their entries go.
+        [AllowEmptyCollection()] [AllowEmptyString()] [string[]]$Excluded = @(),
         # Record units the existing file has never seen (#152). Never needed to SEED a baseline or
         # to regenerate one across a metric change: there is nothing to add to.
         [switch]$AllowNew
@@ -115,6 +165,10 @@ function Write-PSCxBaselineFile {
             -MetricVersion $MetricVersion -SchemaVersion (Get-PSCxBaselineSchemaVersion))
     $root = Get-PSCxWorkingRoot
     $base = Resolve-PSCxBaselineEntry -Document $existing -Path $Path -PathComparison $PathComparison
+    # Across a metric version change too: the old numbers mean nothing there, but the file would still
+    # lose the units nobody measured.
+    $loss = Get-PSCxBaselineLossFault -Entry @($existing.units) -Unit $Unit -Excluded $Excluded -Base $base -Root $root -PathComparison $PathComparison
+    if ($loss) { throw "Refusing to update $Path : $loss" }
     if ($comparable) {
         $map = Get-PSCxBaselineMap -Entry @($existing.units) -PathComparison $PathComparison
         $added = @(Get-PSCxBaselineAddition -Unit $Unit -Accept $Accept -MaxCyclomatic $MaxCyclomatic `

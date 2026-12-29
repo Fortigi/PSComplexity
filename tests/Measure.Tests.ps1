@@ -2012,6 +2012,47 @@ Describe 'every path is read the same way, wherever the gate runs (#231, #236, #
     }
 }
 
+Describe 'a baseline for more, or for another place, than the run (#232, #257)' {
+    BeforeAll {
+        $script:d232 = Join-Path $TestDrive "loss-$([System.Guid]::NewGuid().ToString('N'))"
+        $code = 'function Get-Big($a) { if ($a) { if ($a -gt 1) { 1 } } }'
+        New-Item -ItemType Directory -Path (Join-Path $script:d232 '.git') -Force | Out-Null
+        foreach ($f in 'src/a.ps1', 'src/b.ps1', 'tests/t.ps1', 'pkg/src/a.ps1', 'pkg/src/p.ps1') {
+            $full = Join-Path $script:d232 $f
+            New-Item -ItemType Directory -Path (Split-Path -Parent $full) -Force | Out-Null
+            Set-Content -LiteralPath $full -Value $code
+        }
+        $script:gate232 = @{ MaxCyclomatic = 2; MaxCognitive = 1; WarningAction = 'SilentlyContinue' }
+        function script:In232 { param([string]$From, [scriptblock]$Do)
+            Push-Location (Join-Path $script:d232 $From)
+            try { & $Do } finally { Pop-Location }
+        }
+    }
+
+    It 'refuses an update over one folder, and leaves the others their entries' {
+        In232 '.' { Test-PSComplexity @script:gate232 -NoConfig -Path ./src, ./tests -BaselineFile ./all.json -UpdateBaseline } | Should-BeTrue
+        { In232 '.' { Test-PSComplexity @script:gate232 -NoConfig -Path ./src -BaselineFile ./all.json -UpdateBaseline } } |
+            Should-Throw -ExceptionMessage 'Refusing to update *all.json : this run did not read tests/t.ps1, and*'
+        In232 '.' { Test-PSComplexity @script:gate232 -NoConfig -Path ./src, ./tests -BaselineFile ./all.json } | Should-BeTrue
+    }
+
+    It 'drops the entries of files the config excludes' {
+        In232 '.' { Test-PSComplexity @script:gate232 -NoConfig -Path ./src, ./tests -BaselineFile ./some.json -UpdateBaseline } | Should-BeTrue
+        $config = Join-Path $script:d232 'exclude.json'
+        Set-Content -LiteralPath $config -Value '{ "schemaVersion": 1, "exclude": ["tests/**"] }'
+        In232 '.' { Test-PSComplexity @script:gate232 -ConfigFile $config -Path ./src, ./tests -BaselineFile ./some.json -UpdateBaseline 6>$null } | Should-BeTrue
+        (Get-Content -LiteralPath (Join-Path $script:d232 'some.json') -Raw | ConvertFrom-Json).units.file -join '|' | Should-Be 'src/a.ps1|src/b.ps1'
+    }
+
+    It 'holds a package to its own baseline from the root, which has a file of the same name' {
+        In232 'pkg' { Test-PSComplexity @script:gate232 -NoConfig -Path ./src -BaselineFile ./base.json -UpdateBaseline } | Should-BeTrue
+        In232 '.' { Test-PSComplexity @script:gate232 -NoConfig -Path ./pkg/src -BaselineFile ./pkg/base.json } | Should-BeTrue
+        # The root's own file is not what that baseline excuses.
+        { In232 '.' { Test-PSComplexity @script:gate232 -NoConfig -Path ./src/a.ps1 -BaselineFile ./pkg/base.json } } |
+            Should-Throw -ExceptionMessage '*pkg/src/a.ps1 Get-Big is recorded but no such unit*looked up from*pkg*'
+    }
+}
+
 Describe 'a path the gate cannot read is refused, not skipped' {
     # The failure this whole module exists to name, aimed inward. Get-PSCxEmptyScanFault counts
     # UNITS, so it can only see a run that measured nothing at all -- and a single valid path

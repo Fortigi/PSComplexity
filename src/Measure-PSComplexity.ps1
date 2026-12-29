@@ -414,9 +414,9 @@ function Test-PSComplexity {
         -Accept, or it IMPROVED and the recorded number is now larger than reality. That last one
         is the ratchet tightening; -UpdateBaseline is the one-command fix.
 
-        Its files are named relative to the directory the gate ran in when it was written. When none
-        of them is there from the working directory, they are looked for from the baseline's own
-        directory upward, to the repository root.
+        Its files are named relative to the directory the gate ran in when it was written. That is
+        looked for from the baseline's own directory upward, to the repository root, and in the working
+        directory: the one holding most of the files is taken, and the first of them in a tie.
 
         An entry is keyed by file and unit, never by line, because a line number moves whenever
         anything above it is edited. A unit whose name carries an ordinal -- Get-Thing#2, how
@@ -456,6 +456,9 @@ function Test-PSComplexity {
         The one exception is a baseline recorded against a different metric version, where the old
         numbers are answers to a different question rather than smaller or larger ones. That file
         is regenerated wholesale, and the diff is where it gets reviewed.
+
+        Nor does it drop the entries of a file this run did not read: give it every path the baseline
+        covers. The entries of a file that is gone, or that the config excludes, are dropped.
 
         Nor does it add a unit the file has never recorded, unless -AllowNew says to: see below.
 
@@ -625,7 +628,8 @@ function Test-PSComplexity {
         if ($UpdateBaseline) {
             Write-PSCxBaselineFile -Path $policy.BaselineFile -Unit $units -Accept $Accept `
                 -MaxCyclomatic $MaxCyclomatic -MaxCognitive $MaxCognitive -FileCeiling $fileCeiling `
-                -MetricVersion (Get-PSCxMetricVersion) -PathComparison $scan.PathComparison -AllowNew:$AllowNew
+                -MetricVersion (Get-PSCxMetricVersion) -PathComparison $scan.PathComparison -AllowNew:$AllowNew `
+                -Excluded $scan.Scope.Excluded
             # No report and no SARIF from an update. The verdict they would record is one this
             # call just manufactured by recording every breach, and an artefact saying "passed"
             # about that is the mute button the whole policy layer exists instead of.

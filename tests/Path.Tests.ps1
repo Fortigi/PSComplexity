@@ -270,12 +270,38 @@ Describe 'the directory a list of names was written against (#231)' {
         }
     }
 
-    It 'is the working directory when any of the files is there' {
+    It 'is the working directory when only that holds one of the files' {
         Base 'src/gone.ps1', 'src/a.ps1' 'ci' | Should-Be $script:repo
-        # Also when they are under Start too: a file used where it was written keeps its meaning.
-        Set-Content -LiteralPath (Join-Path $script:repo 'pkg/src/a.ps1') -Value '1'
-        try { Base 'src/a.ps1' 'pkg' | Should-Be $script:repo }
-        finally { Remove-Item -LiteralPath (Join-Path $script:repo 'pkg/src/a.ps1') }
+        # Not above Start: only the working directory itself can give this answer.
+        Base 'src/b.ps1' 'ci' 'pkg' | Should-Be (Join-Path $script:repo 'pkg')
+    }
+
+    It 'is the directory holding most of the files, whichever is looked at first (#257)' {
+        $pkg = Join-Path $script:repo 'pkg'
+        Set-Content -LiteralPath (Join-Path $pkg 'src/a.ps1') -Value '1'
+        Set-Content -LiteralPath (Join-Path $script:repo 'src/c.ps1') -Value '1'
+        Set-Content -LiteralPath (Join-Path $script:repo 'src/d.ps1') -Value '1'
+        try {
+            # A package's list used from the root, which has a file of the same name.
+            Base 'src/a.ps1', 'src/b.ps1', 'src/gone.ps1' 'pkg' | Should-Be $pkg
+            # And the root's list used from the package.
+            Base 'src/a.ps1', 'src/c.ps1' '.' 'pkg' | Should-Be $script:repo
+            # Most, not first: pkg holds two of these and the root three.
+            Base 'src/a.ps1', 'src/b.ps1', 'src/c.ps1', 'src/d.ps1' 'pkg' | Should-Be $script:repo
+            # Equal: the one nearest the list, not where the gate runs.
+            Base 'src/a.ps1' 'pkg' | Should-Be $pkg
+            Base 'src/a.ps1' '.' 'pkg' | Should-Be $script:repo
+        }
+        finally { Remove-Item -LiteralPath (Join-Path $pkg 'src/a.ps1'), (Join-Path $script:repo 'src/c.ps1'), (Join-Path $script:repo 'src/d.ps1') }
+    }
+
+    It 'looks no further than a directory that holds them all, and in each directory once' {
+        Mock Resolve-PSCxWrittenPath { Join-Path $Root $Path }
+        Base 'src/b.ps1' 'pkg' | Should-Be (Join-Path $script:repo 'pkg')
+        Should-Invoke Resolve-PSCxWrittenPath -Times 1 -Exactly
+        # From the root, with the list there: one directory, not the same one twice.
+        Base 'src/a.ps1', 'src/gone.ps1' '.' | Should-Be $script:repo
+        Should-Invoke Resolve-PSCxWrittenPath -Times 3 -Exactly
     }
 
     It 'is found from Start upward, seen from <From>' -ForEach @(
@@ -415,6 +441,10 @@ Describe 'the real path of a file (#244)' {
 }
 
 Describe 'Test-PSCxMaybeSameVolume (#244)' {
+    BeforeAll {
+        Mock Get-PSCxDriveType { $Root -eq 'N:\' ? [System.IO.DriveType]::Network : [System.IO.DriveType]::Fixed }
+    }
+
     It 'leaves two names on one drive or share to the names' {
         Mock Get-PSCxVolumeSize { 1 }
         Test-PSCxMaybeSameVolume -Root 'C:\' -Other 'c:\' | Should-BeFalse
@@ -428,7 +458,15 @@ Describe 'Test-PSCxMaybeSameVolume (#244)' {
         Test-PSCxMaybeSameVolume -Root 'C:\' -Other '\\localhost\C$' | Should-BeTrue
     }
 
-    It 'tells two drives apart by their size, where both have one' {
+    It 'cannot tell a mapped drive from anything else, whatever its size (#258)' {
+        # Under a disk quota N: reports the quota, not the size of the drive behind it.
+        Mock Get-PSCxVolumeSize { $Root -eq 'N:\' ? 1 : 2 }
+        Test-PSCxMaybeSameVolume -Root 'N:\' -Other 'C:\' | Should-BeTrue
+        Test-PSCxMaybeSameVolume -Root 'C:\' -Other 'N:\' | Should-BeTrue
+        Test-PSCxMaybeSameVolume -Root 'N:\' -Other 'n:\' | Should-BeFalse
+    }
+
+    It 'tells two local drives apart by their size, where both have one' {
         Mock Get-PSCxVolumeSize { @{ 'C:\' = 5; 'Z:\' = 5; 'D:\' = 7; 'X:\' = $null; 'Y:\' = $null }[$Root] }
         Test-PSCxMaybeSameVolume -Root 'C:\' -Other 'Z:\' | Should-BeTrue
         Test-PSCxMaybeSameVolume -Root 'C:\' -Other 'D:\' | Should-BeFalse
@@ -436,6 +474,13 @@ Describe 'Test-PSCxMaybeSameVolume (#244)' {
 
     It 'reads the size of a drive that is there' {
         Get-PSCxVolumeSize -Root ([System.IO.Path]::GetPathRoot($script:work)) | Should-BeGreaterThan 0
+    }
+}
+
+Describe 'Get-PSCxDriveType (#258)' {
+    It 'is what the system says about the drive' {
+        $root = [System.IO.Path]::GetPathRoot($script:work)
+        Get-PSCxDriveType -Root $root | Should-Be ([System.IO.DriveInfo]::GetDrives() | Where-Object Name -EQ $root).DriveType
     }
 }
 

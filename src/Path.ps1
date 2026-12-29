@@ -229,12 +229,15 @@ function Get-PSCxNameBase {
     # any of them.
     #
     # A baseline or a report names files relative to where the gate ran, and does not say where that
-    # was. The working directory comes first, so a file used where it was written means what it always
-    # meant. Then Start and the directories above it, up to the repository root; outside a repository
-    # only Start, because there is no place to stop.
+    # was. Tried are Start and the directories above it, up to the repository root -- outside a
+    # repository only Start, because there is no place to stop -- and then the working directory.
     #
-    # One name that is there decides it. Asking for all of them would let one deleted file move the
-    # whole list to another directory.
+    # The one holding the MOST of the files decides, not the first that holds any: a package and the
+    # root of its repository can both have a src/a.ps1, and one such file must not move the whole list
+    # (#257). Nor may one deleted file, which is why not all of them have to be there.
+    #
+    # Between equals the one nearest the list wins, and the working directory comes last. The other way
+    # round, a package's baseline used from the root would excuse the root's file of the same name.
     [OutputType([string])]
     [CmdletBinding()]
     param(
@@ -244,11 +247,18 @@ function Get-PSCxNameBase {
     )
     # A full path is there whatever the directory, so it says nothing about which one was meant.
     $relative = @($Name | Where-Object { $_ -and -not [System.IO.Path]::IsPathRooted($_) } | Select-Object -Unique)
-    foreach ($directory in @($Root) + @(Get-PSCxDirectoryAbove -Directory $Start)) {
-        foreach ($n in $relative) {
-            if ([System.IO.File]::Exists((Resolve-PSCxWrittenPath -Path $n -Root $directory))) { return $directory }
+    $most = 0
+    $base = $null
+    foreach ($directory in @(Get-PSCxDirectoryAbove -Directory $Start) + @($Root) | Select-Object -Unique) {
+        # Nothing can beat a directory that holds them all, and every look costs a list of files.
+        if ($most -eq $relative.Count) { break }
+        $there = @($relative | Where-Object { [System.IO.File]::Exists((Resolve-PSCxWrittenPath -Path $_ -Root $directory)) }).Count
+        if ($there -gt $most) {
+            $most = $there
+            $base = $directory
         }
     }
+    return $base
 }
 
 function Get-PSCxDirectoryAbove {
@@ -299,9 +309,26 @@ function Test-PSCxMaybeSameVolume {
     )
     # On one root, the names below it decide.
     if ($Root -eq $Other) { return $false }
-    if ($Root.StartsWith('\\') -or $Other.StartsWith('\\')) { return $true }
-    # Two drive letters: a mapped or substituted drive reports the size of the drive behind it.
+    if ((Test-PSCxNetworkRoot -Root $Root) -or (Test-PSCxNetworkRoot -Root $Other)) { return $true }
+    # Two local drive letters: a substituted drive reports the size of the drive behind it.
     return (Get-PSCxVolumeSize -Root $Root) -eq (Get-PSCxVolumeSize -Root $Other)
+}
+
+function Test-PSCxNetworkRoot {
+    # Whether a path root is on the network: a share by its own name, or a drive letter mapped to one.
+    # A mapped drive cannot be recognised by its size: under a disk quota it reports the quota (#258).
+    [OutputType([bool])]
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [AllowEmptyString()] [string]$Root)
+    return $Root.StartsWith('\\') -or (Get-PSCxDriveType -Root $Root) -eq [System.IO.DriveType]::Network
+}
+
+function Get-PSCxDriveType {
+    # What kind of drive a drive letter is.
+    [OutputType([System.IO.DriveType])]
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [string]$Root)
+    return [System.IO.DriveInfo]::new($Root).DriveType
 }
 
 function Get-PSCxVolumeSize {
