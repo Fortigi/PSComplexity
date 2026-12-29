@@ -49,14 +49,15 @@ CI (`.github/workflows/ci.yml`) runs:
 |---|---|
 | Lint | `tools/Invoke-PSCxAnalyzer.ps1` — **every severity**, and it throws. The same script code scanning and publish run |
 | CI parity | `tools/Test-PSCxCiParity.ps1` — the capabilities this repo and PSMutant both promise, checked over `.github/workflows/` |
-| PowerShell compatibility | `tools/Test-PSCxPowerShellCompatibility.ps1` — one leg per supported minor, 7.0 upward. Windows only -- see "A declared floor" |
+| PowerShell compatibility | `tools/Test-PSCxPowerShellCompatibility.ps1` — one leg per supported minor, 7.0 upward: a fixture, then the whole suite. A job of its own, Windows only -- see "A declared floor" |
 | Unit tests | whole `tests/` directory, 0 failures |
 | Order independence | `tools/Test-PSCxOrderIndependence.ps1` -- the same suite again, reversed, plus an environment comparison |
 | Complexity | **its own** `Test-PSComplexity` against `src/`, 15 / 15 per unit |
 | Self-mutation | PSMutant against `psmutant.self.config.json`, break = 100. Two jobs of its own, three workers each -- see below |
 
-**All but the last run in the job `gates`; self-mutation is the job `mutation`, beside it.** Neither
-needs anything the other produces, so the slower one sets the time. The mutation run is divided over
+**Three jobs run side by side: `powershell` for the other PowerShell versions, `mutation` for
+self-mutation, and `gates` for the rest.** None needs anything another produces, so the slowest sets
+the time. The mutation run is divided over
 two machines by source file:
 
 - **Both parts together are the gate, and no file can be in neither.** `tools/MutationParts.ps1` names
@@ -596,10 +597,25 @@ and expensive to rebuild, and because each one has already earned its keep.
   module from inside every supported Pester, and `tools/Test-PSCxPowerShellCompatibility.ps1` proves
   the module loads and computes the same answers on every supported PowerShell.
 
-  **Do not cross them.** The product would be 14 x 7 legs to answer two questions, and it would
-  confound the second: Pester 6.2.0 does not load on PowerShell 7.0, so a PowerShell leg driven
-  through Pester fails the floor for a reason that is not about this module. Nothing in `src/` calls
-  a Pester API, which is what makes the direct assertions possible.
+  **Do not cross them.** The product would be 14 x 7 legs to answer two questions. Nothing in `src/`
+  calls a Pester API, so one says nothing about the other. Each PowerShell leg first measures a fixture
+  without Pester, so a Pester that breaks on a host is not mistaken for this module.
+
+  **The PowerShell legs run the whole suite too** (#216), because a fixture runs only a small part of
+  `src/`. Planted: `Join-Path` with a list for `-ChildPath`, which only 7.6 and later take, passes the
+  fixture on 7.5 and the whole suite on 7.6, and fails the suite on 7.5. Pester 6 does not load on 7.0
+  to 7.3, where it picks its .NET 8 build. The gate gives those legs a copy with Pester's Windows
+  PowerShell build in that place; an older Pester has no `Should-Be`. If a later Pester drops that
+  build, the gate says so. A test that cannot hold on an older host asks that host for the ability, as
+  `tests/Report.Tests.ps1` does for `const` in `Test-Json`, and never compares version numbers.
+
+  **Write `src/` for the whole range, not for the newest host** (#215). Prefer the form that means the
+  same on 7.0 and on the newest PowerShell. If a newer one makes part of a line do nothing, rewrite the
+  line; do not declare its mutant equivalent, because on an older host it is not. Only when no such
+  form exists is a branch allowed: then in one file, `src/Compat.ps1`, on what the host can do and not
+  on its version number. That file does not exist yet, because nothing needs it. Until PSMutant can run
+  a mutant on more than one PowerShell (Fortigi/PSMutant#300), such a branch is not fully
+  mutation-tested.
 
   **One leg per MINOR, and the middle is not interpolation.** `New-PesterConfiguration` arrived in
   Pester 5.1.0 -- invisible at both ends of the range and fatal in between. Every leg, the floor's
@@ -874,7 +890,8 @@ and expensive to rebuild, and because each one has already earned its keep.
   `ReleaseDecisions.ps1` decides, from the files a PR changed, whether self-assessment and the
   compatibility legs run; `tools/Get-PSCxGatePlan.ps1` gathers the inputs and prints the reason for
   each gate. The design is shared with PSMutant, which records the reasons in full: an allowlist of
-  SAFE paths so an unknown path runs everything, only pull requests are planned, an empty change
+  SAFE paths so an unknown path runs everything (a changed test runs the compatibility legs too, since
+  they run the suite), only pull requests are planned, an empty change
   list runs everything, and steps are skipped by `if:` inside the job rather than by a `paths:`
   filter that would leave a required check pending forever. The parity rules refuse both a
   path-filtered `ci.yml` and one whose expensive steps ignore the plan.

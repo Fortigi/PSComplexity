@@ -89,7 +89,9 @@ Describe 'the published report schema' {
         Should-BeTrue -Actual (Test-AgainstSchema -Json $script:gateText)
     }
 
-    It 'refuses a measurement report that carries a verdict' {
+    # Skipped where Test-Json skips `const` and `if`, so before PowerShell 7.4: there it accepts this
+    # report. Asked of the cmdlet, not of the version.
+    It 'refuses a measurement report that carries a verdict' -Skip:(Test-Json -Json '{"a": 2}' -Schema '{"properties": {"a": {"const": 1}}}' -ErrorAction SilentlyContinue) {
         # The safety property, and the reason this schema is worth shipping rather than merely
         # writing down. Measure-PSComplexity applies no thresholds, so a `passed` beside its
         # numbers is an answer nobody computed. Making it unrepresentable beats a caveat.
@@ -716,7 +718,8 @@ Describe 'a report says which subset it describes' {
     }
 
     It 'refuses a changedLines entry that is not a list of hunks' {
-        $bad = $script:measureText -replace '"changedFile":\s*null', '"changedFile": [], "changedLines": { "a.ps1": [ { "start": 1 } ] }'
+        # In the place of the null, not beside it: which of two equal keys counts differs per PowerShell.
+        $bad = $script:measureText -replace '"changedLines":\s*null', '"changedLines": { "a.ps1": [ { "start": 1 } ] }'
         $bad | Should-NotBe $script:measureText
         Should-BeFalse -Actual (Test-AgainstSchema -Json $bad)
     }

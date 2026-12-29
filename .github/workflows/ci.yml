@@ -3,7 +3,8 @@
 # job is -- a red lint, complexity self-gate, reference-score test, unit failure or surviving mutant
 # blocks the merge. Dependencies are pinned for reproducibility.
 #
-# Self-mutation has jobs of its own, beside the other gates: neither needs anything the other makes.
+# Self-mutation and the other PowerShell versions have jobs of their own, beside the other gates: none
+# needs anything another makes.
 name: CI
 
 on:
@@ -36,8 +37,8 @@ jobs:
     # A wedged runner otherwise holds a REQUIRED check pending for the six-hour default,
     # blocking every merge behind it. The slowest leg takes about five minutes.
     timeout-minutes: 20
-    # A step marked with an anchor (&checkout) is one the mutation job below runs too, through its
-    # alias (*checkout). One definition, so the two jobs cannot set up different tools.
+    # A step marked with an anchor (&checkout) is one the jobs below run too, through its alias
+    # (*checkout). One definition, so no two jobs can set up different tools.
     steps:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -203,28 +204,6 @@ jobs:
       # Consumers gate on this module from inside THEIR Pester run, which is not the one
       # tests/ uses. Proven by running, in a child process, with a control assertion that
       # separates "this Pester cannot run here" from "this module is broken".
-      # WINDOWS, not Linux, and the reason is not preference. PowerShell 7.0 and 7.1 are built on
-      # .NET Core 3.1 and .NET 5, which need libssl 1.1; a current Ubuntu runner ships OpenSSL 3 and
-      # no compatibility package, so those two hosts die before running a line -- "No usable version
-      # of libssl was found". The Windows archives are self-contained and all of them start.
-      #
-      # One leg only, because the question is whether a PowerShell VERSION runs this module, which is
-      # not an OS question -- and the OS matrix already answers the path half on the runner's own
-      # PowerShell.
-      - name: Cache downloaded PowerShell runtimes
-        if: matrix.os == 'windows-latest' && steps.plan.outputs.compatibility != 'false'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.pscx-pwsh
-          key: pwsh-runtimes-${{ runner.os }}-${{ hashFiles('.github/pins.env') }}
-
-      - name: PowerShell compatibility (every supported PowerShell, one leg per minor)
-        if: matrix.os == 'windows-latest' && steps.plan.outputs.compatibility != 'false'
-        shell: pwsh
-        # No argument: the script reads PS_COMPAT_VERSIONS from the environment or pins.env, and
-        # refuses an empty list rather than reporting a pass over zero versions.
-        run: ./tools/Test-PSCxPowerShellCompatibility.ps1 -RuntimeRoot "$HOME/.pscx-pwsh"
-
       - name: Pester compatibility (every supported Pester, one leg per minor)
         if: steps.plan.outputs.compatibility != 'false'
         shell: pwsh
@@ -267,6 +246,41 @@ jobs:
           PARTS: ${{ strategy.job-total }}
         run: ./tools/Invoke-PSCxMutationPart.ps1 -Part $env:PART -Of $env:PARTS
 
+  # The other PowerShell versions: the module on a fixture, and the whole suite. A job of its own,
+  # because seven runs of the suite would double the time of the gates above.
+  #
+  # WINDOWS, not Linux, and the reason is not preference. PowerShell 7.0 and 7.1 are built on
+  # .NET Core 3.1 and .NET 5, which need libssl 1.1; a current Ubuntu runner ships OpenSSL 3 and
+  # no compatibility package, so those two hosts die before running a line -- "No usable version
+  # of libssl was found". The Windows archives are self-contained and all of them start.
+  #
+  # One system only, because the question is whether a PowerShell VERSION runs this module, which is
+  # not an OS question -- and the OS matrix already answers the path half on the runner's own
+  # PowerShell.
+  powershell:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *plan
+      - *pins
+      - *module-cache
+      - *modules
+
+      - name: Cache downloaded PowerShell runtimes
+        if: steps.plan.outputs.compatibility != 'false'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.pscx-pwsh
+          key: pwsh-runtimes-${{ runner.os }}-${{ hashFiles('.github/pins.env') }}
+
+      - name: PowerShell compatibility (every supported PowerShell, one leg per minor)
+        if: steps.plan.outputs.compatibility != 'false'
+        shell: pwsh
+        # No argument: the script reads PS_COMPAT_VERSIONS from the environment or pins.env, and
+        # refuses an empty list rather than reporting a pass over zero versions.
+        run: ./tools/Test-PSCxPowerShellCompatibility.ps1 -RuntimeRoot "$HOME/.pscx-pwsh"
+
   # The two required checks, "test (ubuntu-latest)" and "test (windows-latest)". Branch protection
   # matches them by name and publish.yml looks for the same names, so both legs exist for their names
   # only: each checks EVERY job above, on every operating system, and both run on Linux.
@@ -276,7 +290,7 @@ jobs:
   # continue-on-error, a matrix leg that is left out, a step that is gone, and a step condition it
   # does not know.
   test:
-    needs: [gates, mutation]
+    needs: [gates, mutation, powershell]
     if: always()
     strategy:
       fail-fast: false

@@ -69,12 +69,12 @@ Describe 'Get-PSCxUngatedJobFault' {
 }
 
 Describe 'needs written over several lines' {
-    BeforeAll { $script:one = '    needs: [gates, mutation]' }
+    BeforeAll { $script:one = '    needs: [gates, mutation, powershell]' }
 
     It 'is read when it is <Form>' -ForEach @(
-        @{ Form = 'a list'; To = '    needs:', '      - gates', '      # why', '      - mutation # and this' }
-        @{ Form = 'a list under the key itself'; To = '    needs:', '    - gates', '    - "mutation"' }
-        @{ Form = 'in brackets'; To = '    needs: [gates,', '      mutation]' }
+        @{ Form = 'a list'; To = '    needs:', '      - gates', '      # why', '      - powershell', '      - mutation # and this' }
+        @{ Form = 'a list under the key itself'; To = '    needs:', '    - gates', '    - powershell', '    - "mutation"' }
+        @{ Form = 'in brackets'; To = '    needs: [gates, powershell,', '      mutation]' }
     ) {
         @(Get-PSCxUngatedJobFault -Line (Edited -Find $script:one -Replace $To)) -join ' ' | Should-Be ''
         # And still names what is missing: here the last of the two.
@@ -83,7 +83,7 @@ Describe 'needs written over several lines' {
     }
 
     It 'does not take a job named only in a comment, or on the next key, for one it waits for' {
-        $to = '    needs: [gates] # not mutation', '    name: mutation'
+        $to = '    needs: [gates, powershell] # not mutation', '    name: mutation'
         @(Get-PSCxUngatedJobFault -Line (Edited -Find $script:one -Replace $to)) -join ' ' | Should-BeLikeString "*does not wait for the job 'mutation'*"
     }
 }
@@ -284,8 +284,9 @@ Describe 'Get-PSCxStepFault' {
         # The outputs are then empty, and the plan decides nothing.
         $f = @(Get-PSCxStepFault -Line (Edited -Find '        id: plan' -Replace $To))
         $f.Count | Should-Be 4
-        @($f | Where-Object { $_ -like "*reads steps.plan, but no earlier step of the job 'gates'*" }).Count | Should-Be 3
+        @($f | Where-Object { $_ -like "*reads steps.plan, but no earlier step of the job 'gates'*" }).Count | Should-Be 1
         @($f | Where-Object { $_ -like "*reads steps.plan, but no earlier step of the job 'mutation'*" }).Count | Should-Be 1
+        @($f | Where-Object { $_ -like "*reads steps.plan, but no earlier step of the job 'powershell'*" }).Count | Should-Be 2
     }
 
     It 'catches a plan that runs after the step that reads it' {
@@ -307,7 +308,7 @@ Describe 'Get-PSCxStepFault' {
         # A new gate is not protected until it is listed. Only the steps that set the tools up are
         # left out: without one of those, a later step fails.
         $setup = 'Load pinned versions', 'Cache pinned PowerShell modules', 'Install pinned modules', 'Cache downloaded PowerShell runtimes'
-        foreach ($job in 'gates', 'mutation', 'test') {
+        foreach ($job in 'gates', 'mutation', 'powershell', 'test') {
             $names = @(Get-PSCxWorkflowStep -Line $script:ciLine | Where-Object { $_.Job -eq $job -and $_.Name -and $_.Name -notin $setup } | ForEach-Object Name)
             ($names -join "`n") | Should-Be ($script:PSCxRequiredStep[$job] -join "`n") -Because (
                 "`$script:PSCxRequiredStep in tools/ReleaseDecisions.ps1 lists the steps of the job '$job' in their order. Add a new step there")
@@ -349,7 +350,7 @@ Describe 'Test-PSCxJobResult.ps1' {
         # The unit tests above run inside `gates`, so they cannot report an edit that hides `gates`.
         $file = Join-Path ([System.IO.Path]::GetTempPath()) "pscx-ci-$([guid]::NewGuid().ToString('N')).yml"
         try {
-            Edited -Find '    needs: [gates, mutation]' -Replace '    needs: [mutation]' | Set-Content -LiteralPath $file
+            Edited -Find '    needs: [gates, mutation, powershell]' -Replace '    needs: [mutation, powershell]' | Set-Content -LiteralPath $file
             { & $script:tool -NeedsJson '{"mutation":{"result":"success"}}' -WorkflowFile $file } |
                 Should-Throw -ExceptionMessage "*does not wait for the job 'gates'*"
         }
