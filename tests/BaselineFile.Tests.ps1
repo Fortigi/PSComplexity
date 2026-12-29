@@ -455,8 +455,10 @@ Describe 'a baseline with a directory, in a copy without .git (#269)' {
         (Get-Content -LiteralPath $script:copied -Raw | ConvertFrom-Json).directory | Should-Be ''
     }
 
-    It 'compares the end of the path as the file system does' {
+    It 'compares the end of the path as the comparison it is given does' {
         Copied $script:both 'pkg/base.json' 'PKG'
+        # The two directories as given, because whether PKG is there depends on the disk.
+        Mock Get-PSCxHoldingDirectory { $script:copy; Join-Path $script:copy 'pkg' }
         $ask = @{ Document = (Get-Content -LiteralPath $script:copied -Raw | ConvertFrom-Json); Path = $script:copied; Start = (Join-Path $script:copy 'pkg'); Root = $script:copy }
         @(Get-PSCxRecordedDirectory @ask -PathComparison OrdinalIgnoreCase) | Should-BeCollection @(Join-Path $script:copy 'pkg')
         @(Get-PSCxRecordedDirectory @ask -PathComparison Ordinal).Count | Should-Be 2
