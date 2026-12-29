@@ -390,7 +390,8 @@ there is nothing to add to.
 **Nor does it drop the entries of a file it did not read.** An update records what the run measured, so
 one over `./src` alone would lose every entry for `./tests`. It is refused, naming those files: run it over
 every path the baseline covers. The entries of a file that no longer exists, or that the config excludes,
-are dropped, and if you no longer gate a file for another reason, delete its entries first.
+are dropped, with a warning that names the file. An update is also refused when the baseline's names seem
+to belong to another directory, because every file would then look deleted. If you no longer gate a file for another reason, delete its entries first.
 
 **It is a checkable claim, like an acceptance.** The gate **throws** when an entry stops describing
 the run:
@@ -408,12 +409,13 @@ The third row is the ratchet tightening, and it is deliberately a failure rather
 baseline that keeps a number the code no longer needs has quietly stopped being a baseline.
 
 **A baseline works from any directory in the repository.** Its files are named relative to the directory
-the gate ran in when it was written, and `directory` says where that is, seen from the baseline file. So a
-baseline written from the root holds when you run from `src`, and a package in a subfolder can keep its
-own. `-UpdateBaseline` keeps the names as they are in the file. If you move the baseline, change
-`directory` with it. A refusal says which directory the names were looked up from.
+the gate ran in when it was written, and `directory` says which one that is, seen from the root of the
+repository. So a baseline written from the root holds when you run from `src`, a package in a subfolder can
+keep its own, and you can move the baseline file inside the repository. `-UpdateBaseline` keeps the names as
+they are in the file. A refusal says which directory the names were looked up from.
 
-A baseline written before 0.8.1 has no `directory` and keeps working. The gate then takes the first
+A baseline written before 0.8.1 has no `directory` and keeps working. Outside a repository it is left
+empty, and one that is no longer there is not used, with a warning. The gate then takes the first
 directory that holds any of its files: the one it runs in, then the baseline's own and the ones above it,
 up to the repository root. When a package and the root have a file of the same name, that can be the wrong
 one. Run `-UpdateBaseline` once, from the directory the baseline was written in, to record it.
@@ -696,7 +698,8 @@ comment. It holds no number the records do not -- it is rendered from the same s
 - **Per-file totals** -- units, summed cognitive, and the highest score of each metric.
 - **With `-CompareTo`**, a previous JSON report (`-ReportPath`), for example one saved from the
   main branch: the units that are new, worse or better than in it, matched by file and unit name. A
-  report from another metric version is refused, because its numbers answer a different question.
+  report from another metric version is refused, because its numbers answer a different question. So is
+  one written with `-ChangedFile` or `-ChangedDiff`: every unit in another file would count as new.
 
 The file is replaced, not appended to; each GitHub Actions step gets its own summary file, so
 `$env:GITHUB_STEP_SUMMARY` works. Both commands write it. The gate writes it only when it reaches

@@ -578,7 +578,7 @@ function Get-PSCxBaselineDocument {
         [Parameter(Mandatory)] [System.StringComparison]$PathComparison,
         # File -> ceilings, for the files a per-path override reaches (#164). Empty: the run's ceilings.
         [AllowEmptyCollection()] [hashtable]$FileCeiling = @{},
-        # Where the entries' files are relative to, seen from the baseline file.
+        # Where the entries' files are relative to, seen from the root of the repository. Empty outside one.
         [string]$Directory
     )
     $breaching = @(Get-PSCxUnacceptedUnit -Unit $Unit -Accept $Accept -MaxCyclomatic $MaxCyclomatic -MaxCognitive $MaxCognitive -PathComparison $PathComparison -FileCeiling $FileCeiling)

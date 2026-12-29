@@ -2068,6 +2068,15 @@ Describe 'a baseline for more, or for another place, than the run (#232, #257)' 
         }
     }
 
+    It 'keeps to the root''s files when the baseline is moved into a package (#265)' {
+        In232 '.' { Test-PSComplexity @script:gate232 -NoConfig -Path ./src -BaselineFile ./moved.json -UpdateBaseline } | Should-BeTrue
+        Move-Item -LiteralPath (Join-Path $script:d232 'moved.json') -Destination (Join-Path $script:d232 'pkg/moved.json')
+        In232 '.' { Test-PSComplexity @script:gate232 -NoConfig -Path ./src -BaselineFile ./pkg/moved.json } | Should-BeTrue
+        In232 'pkg' { Test-PSComplexity @script:gate232 -NoConfig -Path ../src -BaselineFile ./moved.json } | Should-BeTrue
+        { In232 '.' { Test-PSComplexity @script:gate232 -NoConfig -Path ./pkg/src/a.ps1 -BaselineFile ./pkg/moved.json } } |
+            Should-Throw -ExceptionMessage '*: src/a.ps1 Get-Big is recorded but no such unit*'
+    }
+
     It 'follows a file that is renamed, with -AllowNew' {
         $one = Join-Path $script:d232 'one'
         New-Item -ItemType Directory -Path $one | Out-Null
@@ -2193,10 +2202,11 @@ Describe 'paths arrive by property as well as by value' {
 
     It 'binds a positional path to the gate, which then judges THAT path' {
         # Both verdicts, so a gate that ignored the path -- or never received it -- cannot pass:
-        # every unit is at least cyclomatic 1, so a ceiling of 0 must fail it.
+        # every unit is at least cyclomatic 1, so a cognitive ceiling of 0 fails the
+        # one with a branch in it.
         $file = Join-Path $script:work 'a.ps1'
         Test-PSComplexity $file -MaxCyclomatic 99 -MaxCognitive 99 3>$null | Should-BeTrue
-        Test-PSComplexity $file -MaxCyclomatic 0 -MaxCognitive 99 3>$null | Should-BeFalse
+        Test-PSComplexity $file -MaxCyclomatic 1 -MaxCognitive 0 3>$null | Should-BeFalse
     }
 }
 
@@ -2537,6 +2547,25 @@ Describe 'a Markdown summary (#167)' {
         Test-PSComplexity -Path $other -NoConfig -MarkdownPath $md -CompareTo $report | Should-BeTrue
         $text = [System.IO.File]::ReadAllText($md)
         $text | Should-BeLikeString '*1 new, 1 worse, 0 better.*| Get-New |*| Get-Other |*1 -> 2*'
+    }
+
+    It 'refuses to compare with a report of changed files, from both commands (#235)' {
+        $report = Join-Path $script:mdDir "part-$([System.Guid]::NewGuid().ToString('N')).json"
+        $part = Join-Path $script:mdDir 'part.ps1'
+        Set-Content -LiteralPath $part -Value 'function Get-Part { 1 }' -Encoding utf8
+        Measure-PSComplexity -Path $part -ChangedFile $part -ReportPath $report 3>$null | Out-Null
+        $refusal = 'Cannot compare with * it measured only changed files*'
+        { Test-PSComplexity -Path $part -NoConfig -MarkdownPath (New-MdPath) -CompareTo $report } | Should-Throw -ExceptionMessage $refusal
+        { Measure-PSComplexity -Path $part -MarkdownPath (New-MdPath) -CompareTo $report } | Should-Throw -ExceptionMessage $refusal
+    }
+
+    It 'takes no ceiling the report schema does not allow, and writes a valid report at the lowest (#234)' {
+        $report = Join-Path $script:mdDir "low-$([System.Guid]::NewGuid().ToString('N')).json"
+        { Test-PSComplexity -Path $script:mdSrc -NoConfig -MaxCyclomatic 0 } | Should-Throw -ExceptionMessage "*'MaxCyclomatic'*"
+        { Test-PSComplexity -Path $script:mdSrc -NoConfig -MaxCognitive (-1) } | Should-Throw -ExceptionMessage "*'MaxCognitive'*"
+        Test-PSComplexity -Path $script:mdSrc -NoConfig -MaxCyclomatic 1 -MaxCognitive 0 -ReportPath $report 3>$null | Should-BeFalse
+        $schema = Join-Path (Split-Path -Parent $PSScriptRoot) 'schemas/v1/report.schema.json'
+        Get-Content -LiteralPath $report -Raw | Test-Json -SchemaFile $schema | Should-BeTrue
     }
 
     It 'refuses -CompareTo or -MarkdownTop without -MarkdownPath, before measuring' {

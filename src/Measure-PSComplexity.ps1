@@ -62,7 +62,8 @@ function Measure-PSComplexity {
         A previous JSON report (-ReportPath) to compare this run with, for example one saved from
         the main branch. The summary then lists the units that are new, worse or better than in
         it, matched by file and unit name. A report measured with another metric version is
-        refused, because its numbers answer a different question. Only with -MarkdownPath.
+        refused, because its numbers answer a different question. So is one from a run
+        with -ChangedFile or -ChangedDiff, which holds only part of the units. Only with -MarkdownPath.
 
     .PARAMETER ChangedFile
         The files a change touched, for example from `git diff --name-only --diff-filter=d`. Only
@@ -302,11 +303,11 @@ function Test-PSComplexity {
         One or more files or directories to check.
 
     .PARAMETER MaxCyclomatic
-        Cyclomatic ceiling. Without it, the config's maxCyclomatic, or 15. Given, it applies to
+        Cyclomatic ceiling, at least 1. Without it, the config's maxCyclomatic, or 15. Given, it applies to
         every unit, overriding the config's per-path overrides too.
 
     .PARAMETER MaxCognitive
-        Cognitive ceiling. Without it, the config's maxCognitive, or 15. Given, it applies to
+        Cognitive ceiling, at least 0. Without it, the config's maxCognitive, or 15. Given, it applies to
         every unit, overriding the config's per-path overrides too.
 
     .PARAMETER Recurse
@@ -359,7 +360,8 @@ function Test-PSComplexity {
         A previous JSON report (-ReportPath) to compare this run with, for example one saved from
         the main branch. The summary then lists the units that are new, worse or better than in
         it, matched by file and unit name. A report measured with another metric version is
-        refused, because its numbers answer a different question. Only with -MarkdownPath.
+        refused, because its numbers answer a different question. So is one from a run
+        with -ChangedFile or -ChangedDiff, which holds only part of the units. Only with -MarkdownPath.
 
     .PARAMETER ChangedFile
         The files a change touched, for example from `git diff --name-only --diff-filter=d`. Only
@@ -459,7 +461,8 @@ function Test-PSComplexity {
         is regenerated wholesale, and the diff is where it gets reviewed.
 
         Nor does it drop the entries of a file this run did not read: give it every path the baseline
-        covers. The entries of a file that is gone, or that the config excludes, are dropped.
+        covers. The entries of a file that is gone, or that the config excludes, are dropped, with a
+        warning that names the file.
 
         Nor does it add a unit the file has never recorded, unless -AllowNew says to: see below.
 
@@ -522,8 +525,11 @@ function Test-PSComplexity {
         [string[]]$Path,
         # No defaults here: 15 applies only when neither this nor a config sets a ceiling, and a
         # parameter default cannot tell "not given" from "given as 15". See Get-PSCxGatePolicy.
-        [int]$MaxCyclomatic,
-        [int]$MaxCognitive,
+        #
+        # The lowest values are the config's and the report schema's. A script body scores at least 1, so
+        # a cyclomatic ceiling of 0 could only fail everything.
+        [ValidateRange(1, [int]::MaxValue)] [int]$MaxCyclomatic,
+        [ValidateRange(0, [int]::MaxValue)] [int]$MaxCognitive,
         [switch]$Recurse,
         [string]$ReportPath,
         [string]$SarifPath,

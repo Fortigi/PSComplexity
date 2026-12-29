@@ -84,6 +84,10 @@ function Get-PSCxCompareFault {
     if ([int]$Document.metricVersion -ne $MetricVersion) {
         return "it was measured with metric version $($Document.metricVersion) and this run with $MetricVersion, so its numbers are not comparable"
     }
+    # A unit it does not hold is then one it never measured as often as a new one (#235).
+    if ($null -ne $Document.scope.changedFile) {
+        return 'it measured only changed files, so every unit in another file would count as new -- compare with a report written without -ChangedFile and -ChangedDiff'
+    }
 }
 
 function Get-PSCxComparison {

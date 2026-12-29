@@ -24,6 +24,8 @@
 - -UpdateBaseline no longer drops the entries of files it did not read.
 - A baseline records the directory its file names are relative to.
 - A changed file on a mapped drive with a disk quota is no longer passed over.
+- -MaxCyclomatic below 1 and -MaxCognitive below 0 are refused.
+- -CompareTo refuses a report of a run on changed files.
 
 Full release notes: https://github.com/Fortigi/PSComplexity/releases/tag/v0.8.1'
         }
