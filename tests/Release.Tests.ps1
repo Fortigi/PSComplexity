@@ -528,6 +528,12 @@ Describe 'Get-PSCxTestRunFault' {
             Should-BeLikeString '*3 test(s) failed*'
     }
 
+    It 'does not say that a file never ran, because an AfterAll can fail after its tests' {
+        Get-PSCxTestRunFault -FailedCount 0 -ContainerResult @('Failed') -ContainerName @('a.Tests.ps1') |
+            Should-Be ('1 test file(s) failed without a failing test: a.Tests.ps1. Either the file did not load, for example because of a parse error, ' +
+                'or something outside its tests failed, such as an AfterAll.')
+    }
+
     It 'catches a file that never ran, which FailedCount cannot see' {
         # The whole point. A test file with a parse error contributes zero tests and zero
         # failures, so every gate asking only about FailedCount reports green.
@@ -545,6 +551,59 @@ Describe 'Get-PSCxTestRunFault' {
     It 'names every unrun file, not just the first' {
         (Get-PSCxTestRunFault -FailedCount 0 -ContainerResult @('Failed', 'Failed') -ContainerName @('x.Tests.ps1', 'y.Tests.ps1')) |
             Should-BeLikeString '*x.Tests.ps1, y.Tests.ps1*'
+    }
+}
+
+Describe 'Get-PSCxTestRunError' {
+    BeforeAll {
+        # As Pester gives them: a block has a path, a file has an item.
+        function script:Broken {
+            param([string]$Path, $Item, [string[]]$Message = @())
+            return [pscustomobject]@{ ExpandedPath = $Path; Item = $Item
+                ErrorRecord = @($Message | ForEach-Object { [pscustomobject]@{ Exception = [System.Exception]::new($_) } }) }
+        }
+    }
+
+    It 'names a failed test, a failed block and a file that did not load, each with its error' {
+        $run = [pscustomobject]@{
+            Failed           = @(Broken 'd.bad' -Message "Expected 1,`r`n`n  but got 2.")
+            FailedBlocks     = @(Broken 'd' -Message 'after boom', 'and more')
+            FailedContainers = @(Broken '' -Item '/t/x.Tests.ps1' -Message 'Missing closing }')
+        }
+        (Get-PSCxTestRunError -Result $run) -join "`n" | Should-Be (@(
+                '[-] d.bad :: Expected 1, |   but got 2.', '[-] d :: after boom || and more', '[-] /t/x.Tests.ps1 :: Missing closing }') -join "`n")
+    }
+
+    It 'names a test without an error, which its BeforeAll kept from running' {
+        $run = [pscustomobject]@{ Failed = @(Broken 'd.x'); FailedBlocks = @(); FailedContainers = @() }
+        (Get-PSCxTestRunError -Result $run) -join "`n" | Should-Be '[-] d.x :: no error of its own'
+    }
+
+    It 'is empty for a run without a failure' {
+        @(Get-PSCxTestRunError -Result ([pscustomobject]@{ Failed = @(); FailedBlocks = $null; FailedContainers = @() })).Count | Should-Be 0
+    }
+}
+
+Describe 'Get-PSCxPesterLegFault' {
+    It 'has nothing to say about a leg that passed' {
+        Get-PSCxPesterLegFault -Version 5.7.1 -ExitCode 0 -Output @('STARTED 7.6.0') | Should-BeNull
+    }
+
+    It 'does not blame the module when PowerShell crashed before it ran a line' {
+        foreach ($out in @(), $null, @('', 'free(): invalid pointer')) {
+            Get-PSCxPesterLegFault -Version 5.7.1 -ExitCode 134 -Output $out |
+                Should-Be 'Pester 5.7.1: PowerShell ended with exit code 134 before it ran a line, so nothing was proven. Not a module failure.'
+        }
+    }
+
+    It 'gives exit code <Code> its own cause' -ForEach @(
+        @{ Code = 1; Like = '*PSComplexity does not work correctly under it (exit code 1).' }
+        @{ Code = 2; Like = '*unusable on this PowerShell*' }
+        @{ Code = 3; Like = '*not installed*' }
+        @{ Code = 4; Like = "*the gate's own consumer fixture did not run*" }
+    ) {
+        # More lines than the first, which must not hide it.
+        Get-PSCxPesterLegFault -Version 5.7.1 -ExitCode $Code -Output @('STARTED 7.6.0', 'another line') | Should-BeLikeString $Like
     }
 }
 

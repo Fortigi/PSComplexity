@@ -414,9 +414,11 @@ repository. So a baseline written from the root holds when you run from `src`, a
 keep its own, and you can move the baseline file inside the repository. `-UpdateBaseline` keeps the names as
 they are in the file. A refusal says which directory the names were looked up from.
 
+When the folder in `directory` is not there, the gate and `-UpdateBaseline` refuse the baseline. After
+renaming that folder, correct `directory` in the file.
+
 A baseline written before 0.8.1 has no `directory` and keeps working. Outside a repository it is left
-empty, and one that is no longer there is not used, with a warning. The gate then takes the first
-directory that holds any of its files: the one it runs in, then the baseline's own and the ones above it,
+empty. The gate then takes the first directory that holds any of its files: the one it runs in, then the baseline's own and the ones above it,
 up to the repository root. When a package and the root have a file of the same name, that can be the wrong
 one. Run `-UpdateBaseline` once, from the directory the baseline was written in, to record it.
 

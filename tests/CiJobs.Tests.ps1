@@ -117,6 +117,14 @@ Describe 'Get-PSCxSwallowedFailureFault' {
         $f[0] | Should-BeLikeString "The job 'gates' has an os matrix but*"
     }
 
+    It 'catches an os matrix without both systems: <_>' -ForEach '[ubuntu-latest]', '[ubuntu-latest, ubuntu-latest]', '' {
+        $os = '        os: [ubuntu-latest, windows-latest]'
+        $f = @(Get-PSCxSwallowedFailureFault -Line (Edited -Find $os -Replace "        os: $_"))
+        $f.Count | Should-Be 1
+        $f[0] | Should-Be "The job 'gates' has the os matrix '$_', so it does not run on both systems. Write os: [ubuntu-latest, windows-latest]."
+        @(Get-PSCxSwallowedFailureFault -Line (Edited -Find $os -Replace '        os: [ windows-latest,ubuntu-latest ] # both')) -join ' ' | Should-Be ''
+    }
+
     It 'catches continue-on-error on <Where>' -ForEach @(
         @{ Where = 'a job'; Job = 'mutation'; Find = '  mutation:'; Add = '    continue-on-error: true' }
         @{ Where = 'a named step'; Job = 'mutation'; Find = '      - *modules'; Add = '      - name: x', '        continue-on-error: true'; From = '  mutation:' }
@@ -168,6 +176,14 @@ Describe 'Get-PSCxStepConditionFault' {
         $f[0] | Should-BeLikeString "The step '$Step' has the condition*"
     }
 
+    It 'reads a condition and a name as YAML does: <Case>' -ForEach @(
+        @{ Case = 'a comment behind the condition'; Find = "        if: steps.plan.outputs.selfmutation != 'false'"; To = "        if: steps.plan.outputs.selfmutation != 'false' # why" }
+        @{ Case = 'the condition in quotes'; Find = "        if: steps.plan.outputs.selfmutation != 'false'"; To = "        if: `"steps.plan.outputs.selfmutation != 'false'`"" }
+        @{ Case = 'the name in quotes'; Find = '      - name: Self-assess (PSMutant mutation testing, one part)'; To = "      - name: 'Self-assess (PSMutant mutation testing, one part)' # why" }
+    ) {
+        @(Get-PSCxHiddenFailureFault -Line (Edited -Find $Find -Replace $To)) -join ' ' | Should-Be ''
+    }
+
     It 'accepts a listed condition in ${{ }}, and says where to list a new one' {
         $if = "        if: steps.plan.outputs.selfmutation != 'false'"
         @(Get-PSCxStepConditionFault -Line (Edited -Find $if -Replace "        if: `${{ steps.plan.outputs.selfmutation != 'false' }}")) -join ' ' | Should-Be ''
@@ -182,7 +198,47 @@ Describe 'Get-PSCxStepConditionFault' {
     }
 }
 
+Describe 'ConvertFrom-PSCxYamlScalar' {
+    It 'reads <Text> as <Value>' -ForEach @(
+        @{ Text = ' plan '; Value = 'plan' }
+        @{ Text = ' plan # why'; Value = 'plan' }
+        @{ Text = ' a#b'; Value = 'a#b' }
+        @{ Text = ' # only a comment'; Value = '' }
+        @{ Text = ' "a # b" # why'; Value = 'a # b' }
+        @{ Text = " 'it''s'"; Value = "it's" }
+        @{ Text = " 'a' == 'b'"; Value = "'a' == 'b'" }
+    ) {
+        ConvertFrom-PSCxYamlScalar -Text $Text | Should-Be $Value
+    }
+}
+
 Describe 'Get-PSCxStepFault' {
+    It 'finds the plan step by its id written <_>' -ForEach '"plan"', "'plan'", 'plan # the gate plan' {
+        @(Get-PSCxStepFault -Line (Edited -Find '        id: plan' -Replace "        id: $_")) -join ' ' | Should-Be ''
+    }
+
+    It 'catches a step whose command is <Case>' -ForEach @(
+        @{ Case = 'empty'; To = @('        run:') }
+        @{ Case = 'an empty string'; To = @("        run: ''") }
+        @{ Case = 'only comments'; To = @('        run: |', '          # ./tools/Test-PSCxCiParity.ps1', '') }
+        @{ Case = 'gone'; To = @() }
+    ) {
+        $f = @(Get-PSCxStepFault -Line (Edited -Find '        run: ./tools/Test-PSCxCiParity.ps1' -Replace $To))
+        $f.Count | Should-Be 1
+        $f[0] | Should-BeLikeString "The step 'CI parity*' of the job 'gates', on line *has no command and uses no action*"
+    }
+
+    It 'catches steps written <Case>, whose conditions no rule reads' -ForEach @(
+        @{ Case = 'four spaces deep'; To = @('    steps:', '    - name: x', '      if: false', '      run: exit 1') }
+        @{ Case = 'eight spaces deep'; To = @('    steps:', '        - name: x', '          if: false', '          run: exit 1') }
+        @{ Case = 'on one line'; To = @('    steps: [{ if: false, run: exit 1 }]') }
+    ) {
+        $new = @('  lint:', '    runs-on: x') + $To
+        $f = @(Get-PSCxStepFault -Line (Edited -Find '  mutation:' -Replace ($new + '  mutation:')))
+        $f.Count | Should-Be 1
+        $f[0] | Should-BeLikeString "The steps of the job 'lint' cannot be read*"
+    }
+
     It 'catches a plan step <Case>, in every job that uses it' -ForEach @(
         @{ Case = 'without its id'; To = @() }
         @{ Case = 'with another id'; To = @('        id: gateplan') }
@@ -215,7 +271,8 @@ Describe 'Get-PSCxStepFault' {
         $setup = 'Load pinned versions', 'Cache pinned PowerShell modules', 'Install pinned modules', 'Cache downloaded PowerShell runtimes'
         foreach ($job in 'gates', 'mutation', 'test') {
             $names = @(Get-PSCxWorkflowStep -Line $script:ciLine | Where-Object { $_.Job -eq $job -and $_.Name -and $_.Name -notin $setup } | ForEach-Object Name)
-            ($names -join "`n") | Should-Be ($script:PSCxRequiredStep[$job] -join "`n")
+            ($names -join "`n") | Should-Be ($script:PSCxRequiredStep[$job] -join "`n") -Because (
+                "`$script:PSCxRequiredStep in tools/ReleaseDecisions.ps1 lists the steps of the job '$job' in their order. Add a new step there")
         }
     }
 }

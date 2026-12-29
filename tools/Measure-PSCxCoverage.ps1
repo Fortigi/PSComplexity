@@ -30,7 +30,7 @@ $cfg.Output.Verbosity = 'None'
 $cfg.Should.DisableV5 = $true
 $cfg.CodeCoverage.Enabled = $true
 $cfg.CodeCoverage.UseBreakpoints = $true
-$cfg.CodeCoverage.Path = (Get-ChildItem (Join-Path $root 'src') -Filter *.ps1).FullName
+$cfg.CodeCoverage.Path = (Get-ChildItem (Join-Path $root 'src') -Filter *.ps1 -Recurse).FullName
 # Steer the XML to temp: Pester's default would drop a coverage.xml in the working tree on
 # every local run.
 $cfg.CodeCoverage.OutputPath = Join-Path ([System.IO.Path]::GetTempPath()) "pscx-coverage-$PID.xml"
@@ -40,7 +40,10 @@ $result = Invoke-Pester -Configuration $cfg
 $fault = Get-PSCxTestRunFault -FailedCount $result.FailedCount `
     -ContainerResult @($result.Containers | ForEach-Object { [string]$_.Result }) `
     -ContainerName @($result.Containers | ForEach-Object { Split-Path $_.Item -Leaf })
-if ($fault) { throw "$fault Coverage over a suite that did not fully run means nothing." }
+if ($fault) {
+    Get-PSCxTestRunError -Result $result | Write-Output
+    throw "$fault Coverage over a suite that did not fully run means nothing."
+}
 
 $covered = $result.CodeCoverage.CommandsExecuted
 $missed = $result.CodeCoverage.CommandsMissed

@@ -107,6 +107,9 @@ function Invoke-PSCxCompatSuite {
 }
 
 if ($Child) {
+    # FIRST: without this line the parent knows that PowerShell crashed before it ran anything, and
+    # blames neither Pester nor this module.
+    Write-Output "STARTED $($PSVersionTable.PSVersion)"
     # One version per child, always: the parent loops. Assemblies are per-process, so proving two
     # Pesters in one process is not a stronger test, it is a different and impossible one.
     #
@@ -176,16 +179,12 @@ try {
     $faults = [System.Collections.Generic.List[string]]::new()
     foreach ($version in $PesterVersion) {
         Write-Output "Proving a Pester $version consumer can gate on this module (child process)."
-        & (Get-Process -Id $PID).Path -NoProfile -File $PSCommandPath `
-            -PesterVersion $version -FixtureRoot $root -Child
-        # The three non-zero codes are three different accusations, and only one of them is about
-        # this module. Flattening them would put the blame for an absent or broken Pester here.
-        switch ($LASTEXITCODE) {
-            0 { }
-            2 { $faults.Add("Pester ${version}: unusable on this PowerShell; the gate could not run.") }
-            3 { $faults.Add("Pester ${version}: not installed; the gate could not run.") }
-            default { $faults.Add("Pester ${version}: PSComplexity does not work correctly under it.") }
-        }
+        $out = & (Get-Process -Id $PID).Path -NoProfile -File $PSCommandPath `
+            -PesterVersion $version -FixtureRoot $root -Child 2>&1
+        $code = $LASTEXITCODE
+        $out | ForEach-Object { Write-Output "  $_" }
+        $fault = Get-PSCxPesterLegFault -Version $version -ExitCode $code -Output $out
+        if ($fault) { $faults.Add($fault) }
     }
     if ($faults.Count -gt 0) {
         throw ("Pester compatibility gate failed for $($faults.Count) of $(@($PesterVersion).Count) version(s):" +

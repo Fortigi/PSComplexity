@@ -133,6 +133,17 @@ Describe 'the same verdict as the gate' {
         finally { Pop-Location }
     }
 
+    It 'warns as without a baseline when the directory it records is not there (#267)' {
+        $repo = NewRepo -Config '{ "schemaVersion": 1, "baselineFile": "baseline.json" }'
+        foreach ($case in @(@('.', 0), @('gone', 1))) {
+            [ordered]@{
+                schemaVersion = Get-PSCxBaselineSchemaVersion; metricVersion = Get-PSCxMetricVersion; generatedAt = '2026-01-01T00:00:00Z'; directory = $case[0]
+                units = @([ordered]@{ file = 'src/a.ps1'; unit = 'Big'; cyclomatic = 8; cognitive = 17 })
+            } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $repo 'baseline.json') -Encoding utf8
+            (Findings $repo).Count | Should-Be $case[1]
+        }
+    }
+
     It 'warns as without a baseline when the config names one that is not there yet' {
         (Findings (NewRepo -Config '{ "schemaVersion": 1, "baselineFile": "baseline.json" }')).Count | Should-Be 1
     }

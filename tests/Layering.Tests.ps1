@@ -100,7 +100,7 @@ BeforeAll {
 
     function Get-SrcAst {
         $out = @{}
-        foreach ($f in Get-ChildItem $script:srcDir -Filter *.ps1) {
+        foreach ($f in Get-ChildItem $script:srcDir -Filter *.ps1 -Recurse) {
             $out[$f.Name] = [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$null)
         }
         return $out
@@ -207,6 +207,12 @@ Describe 'module state in src/' {
                     { $_ -in 'MemberExpressionAst', 'InvokeMemberExpressionAst' } { $e.Expression }
                     { $_ -in 'ConvertExpressionAst', 'AttributedExpressionAst' } { $e.Child }
                     'ParenExpressionAst' { $e.Pipeline.GetPureExpression() }
+                    # $( ) and @( ) hand out what their statements give, the same object and not a copy.
+                    { $_ -in 'SubExpressionAst', 'ArrayExpressionAst' } {
+                        return @($e.SubExpression.Statements | Where-Object {
+                                $_ -is [System.Management.Automation.Language.PipelineBaseAst] -and (Test-SharedTarget $_.GetPureExpression())
+                            }).Count -gt 0
+                    }
                     default { $null }
                 }
             }
@@ -215,7 +221,8 @@ Describe 'module state in src/' {
 
         function Test-SharedCommand {
             # A command that can set a variable by NAME: the *-Variable cmdlets, the variable drive,
-            # and a common parameter such as -OutVariable given a scoped name.
+            # and a common parameter such as -OutVariable given a scoped name. Get-Variable only reads,
+            # but the object it returns can be written to, and through a variable nothing here sees that.
             param($Command)
             if ($Command.GetCommandName() -match '^((Set|New|Clear|Remove|Get)-Variable|sv|nv|set|clv|rv|gv)$') { return $true }
             return @($Command.CommandElements | Where-Object { $_.Extent.Text -match '^["'']?(variable:|\+?(script|global):)' }).Count -gt 0
@@ -231,7 +238,7 @@ Describe 'module state in src/' {
             # changes the same table, and following a value through variables and calls is more than
             # reading the tree can do.
             param($Ast)
-            $readOnly = 'Match', 'Matches'
+            $readOnly = 'Match', 'Matches', 'Contains', 'ContainsKey'
             foreach ($f in $Ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) {
                 foreach ($n in $f.FindAll({ $true }, $true)) {
                     $writes = switch ($n.GetType().Name) {
@@ -298,6 +305,10 @@ Describe 'module state in src/' {
         @{ Code = '$script:X.Count = 1' }
         @{ Code = '$script:X.Deep[0].Name = 1' }
         @{ Code = '($script:X).Name = 1' }
+        @{ Code = '$($script:X).a = 2' }
+        @{ Code = '$($script:X).Add($k, 1)' }
+        @{ Code = '@($script:X)[0].a = 2' }
+        @{ Code = '$($a; ($script:X)).a = 2' }
         @{ Code = '$script:X++' }
         @{ Code = '--$script:X' }
         @{ Code = '$script:X[$k]++' }
@@ -308,6 +319,8 @@ Describe 'module state in src/' {
         @{ Code = 'Set-Variable -Name X -Value 1 -Scope Script' }
         @{ Code = 'New-Variable X 1 -Scope 1' }
         @{ Code = 'sv X 1 -Scope Script' }
+        @{ Code = '(Get-Variable X -Scope Script).Value = 1' }
+        @{ Code = '$v = Get-Variable X -Scope Script' }
         @{ Code = 'Set-Item variable:script:X 1' }
         @{ Code = 'Get-Item . -OutVariable script:X' }
         @{ Code = 'Get-Item . -OutVariable +global:X' }
@@ -320,6 +333,8 @@ Describe 'module state in src/' {
     It 'is left alone when it is <Name>' -ForEach @(
         @{ Name = 'set outside a function'; Code = '$script:X = @{}; $script:X[1] = 2; $script:X.Add(3, 4)' }
         @{ Name = 'read, indexed or matched with'; Code = 'function F { $a = $script:X; $a = $script:X[$k].Name; $script:X.Match($t) }' }
+        @{ Name = 'asked what it holds'; Code = 'function F { $script:X.Contains(1); $script:X.ContainsKey(1); $script:X[$k].Contains(1) }' }
+        @{ Name = 'read inside $( ) or @( )'; Code = 'function F { $a = $($script:X).b; $a = @($script:X)[0]; $($b; $c).d = $script:X }' }
         @{ Name = 'the key of a local table'; Code = 'function F { $a[$script:X] = 1; $a[$script:X]++; $a.Add($script:X) }' }
     ) {
         $tree = [System.Management.Automation.Language.Parser]::ParseInput($Code, [ref]$null, [ref]$null)
