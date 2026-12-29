@@ -39,7 +39,7 @@ Describe 'the record shape a consumer depends on' {
 
     It 'emits exactly these five fields, in this order' {
         $row = @(Measure-PSComplexity -Path (Join-Path $script:work 'a.ps1'))[0]
-        # Joined rather than Should-BeCollection, which ignores order: property order is
+        # Joined, so the order is compared too: property order is
         # what Format-Table shows a consumer, so a reordering is a visible change.
         ($row.PSObject.Properties.Name -join ',') | Should-Be 'File,Unit,Line,Cyclomatic,Cognitive,MetricVersion'
     }
@@ -357,9 +357,7 @@ Describe 'Measure-PSComplexity' {
         # enumerate them Alpha, Mike, <script-body>, Zulu -- neither source order nor
         # alphabetical, and not required to be stable at all.
         #
-        # JOINED and compared as a string: Should-BeCollection ignores order and has no
-        # switch to make it strict, so it would pass against every permutation -- which is
-        # the entire claim being made here.
+        # JOINED and compared as a string: the order is the entire claim being made here.
         $f = Join-Path $script:work 'order.ps1'
         Set-Content $f @'
 $top = 1
@@ -791,9 +789,7 @@ function Process { if (1) { } }
 
     It 'keeps same-named methods on different classes apart, and apart from a function' {
         $names = @($script:clsRecs | Where-Object { $_.Unit -like '*Process*' } | ForEach-Object Unit | Sort-Object)
-        # Joined rather than Should-BeCollection: that one ignores order and has no switch to
-        # make it strict, so it passes against any permutation -- and the sort above exists
-        # precisely so this comparison is deterministic.
+        # Joined, so the order is compared too. The sort above makes that comparison deterministic.
         ($names -join ',') | Should-Be 'Invoice.Process,Order.Process,Process'
     }
 
@@ -1566,8 +1562,8 @@ function Invoke-Twice { param($a, $b) if ($a) { if ($b) { 2 } } }
         }
 
         It 'orders entries so a regenerated file has a readable diff' {
-            # Asserted as a JOINED string, not a collection. Should-BeCollection ignores order and
-            # would pass against the reshuffle this exists to prevent.
+            # Asserted as a JOINED string: the order is the claim, and a reshuffle is what this
+            # exists to prevent.
             $bl = Join-Path $script:blDir "order-$([System.Guid]::NewGuid().ToString('N')).json"
             Test-PSComplexity -Path $script:blPath -MaxCyclomatic 1 -MaxCognitive 1 -BaselineFile $bl `
                 -UpdateBaseline -WarningAction SilentlyContinue | Out-Null
