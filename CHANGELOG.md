@@ -14,11 +14,18 @@ the baseline's files elsewhere, with a warning, and could take a file of the sam
 holds. That file then passed without ever having been recorded. The gate and `-UpdateBaseline` now stop and
 name the missing folder: correct `directory` in the baseline.
 
+**In a copy without `.git`, the directory a baseline records is used too.** The recorded directory is
+seen from the root of the repository, which cannot be found in an unpacked zip or a container without
+`.git`. It was then ignored, and with a `src/a.ps1` in both the root and a package, the wrong one could pass.
+The gate now uses the folder whose path ends as recorded. If two folders can still be meant, it refuses the
+baseline and says so: keep `.git` in the copy, or make an empty folder of that name in its root.
+
 **A changed file on a `subst` drive with a folder quota is no longer passed over.** With `-ChangedFile` or
 `-ChangedDiff`, a change on another drive than the path is refused when the two could be one folder. A
 `subst` drive was recognised by its size, and under a folder quota it reports the quota instead, so the gate
-passed without measuring the file. Two different ReFS drives, or two FAT drives, cannot be told apart from
-such a folder, so a change on the other one is now refused as well.
+passed without measuring the file. Drives with another label or file system are still told apart. A
+`subst` drive and another drive with the same label, or without one, are not, and neither are two such ReFS
+or FAT drives, so a change on the other one is now refused as well.
 
 **The warning about dropped baseline entries says where the files were looked up.** It said that a file was
 not there any more, also when the baseline's names were read from another directory than the one that has it.

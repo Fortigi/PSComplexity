@@ -122,7 +122,45 @@ Describe 'Get-PSCxSwallowedFailureFault' {
         $f = @(Get-PSCxSwallowedFailureFault -Line (Edited -Find $os -Replace "        os: $_"))
         $f.Count | Should-Be 1
         $f[0] | Should-Be "The job 'gates' has the os matrix '$_', so it does not run on both systems. Write os: [ubuntu-latest, windows-latest]."
-        @(Get-PSCxSwallowedFailureFault -Line (Edited -Find $os -Replace '        os: [ windows-latest,ubuntu-latest ] # both')) -join ' ' | Should-Be ''
+    }
+
+    It 'reads an os matrix of both systems written <Case>' -ForEach @(
+        @{ Case = 'the other way round'; To = @('        os: [ windows-latest,ubuntu-latest ] # both') }
+        @{ Case = 'with quotes'; To = @("        os: ['ubuntu-latest', `"windows-latest`"]") }
+        @{ Case = 'as a list'; To = @('        os:', '          - ubuntu-latest', '          # why', '          - "windows-latest"') }
+        @{ Case = 'as a list under the key itself'; To = @('        os:', '        - ubuntu-latest', '        - windows-latest') }
+        @{ Case = 'in brackets over several lines'; To = @('        os: [', '          ubuntu-latest,', '          windows-latest', '        ]') }
+    ) {
+        $os = '        os: [ubuntu-latest, windows-latest]'
+        @(Get-PSCxSwallowedFailureFault -Line (Edited -Find $os -Replace $To)) -join ' ' | Should-Be ''
+        # And still sees that one is missing.
+        $f = @(Get-PSCxSwallowedFailureFault -Line (Edited -Find $os -Replace ($To -replace 'windows', 'ubuntu')))
+        $f.Count | Should-Be 1
+        $f[0] | Should-BeLikeString "The job 'gates' has the os matrix *does not run on both systems*"
+    }
+
+    It 'refuses an os matrix in a form it cannot read: <_>' -ForEach @(
+        '        "os": [ubuntu-latest]', "        'os' : [ubuntu-latest]", '        os : [ubuntu-latest]', '        include: [{ os: ubuntu-latest }]'
+        '          - os: ubuntu-latest', '            os: ubuntu-latest', '      matrix: {os: [ubuntu-latest]}', '      matrix: { part: [a],os: [ubuntu-latest] }'
+    ) {
+        $f = @(Get-PSCxSwallowedFailureFault -Line (Edited -Find '        os: [ubuntu-latest, windows-latest]' -Replace $_))
+        $f.Count | Should-Be 1
+        $f[0] | Should-BeLikeString "The job 'gates' has an os matrix that cannot be read: *"
+    }
+
+    It 'catches a shell that can hide a failure: <_>' -ForEach @(
+        '        shell: pwsh -Command "& {0}; exit 0"', '        "shell" : bash', '    defaults: { run: { shell: sh } }'
+    ) {
+        $find = '      - name: Self-assess (PSMutant mutation testing, one part)'
+        $line = $_ -match '^    defaults' ? (Edited -Find '  mutation:' -Replace '  mutation:', $_) : (Edited -Find $find -Replace $find, $_)
+        $f = @(Get-PSCxSwallowedFailureFault -Line $line)
+        $f.Count | Should-Be 1
+        $f[0] | Should-BeLikeString "The job 'mutation' has the shell *Write shell: pwsh."
+    }
+
+    It 'accepts pwsh in quotes and with a comment' {
+        $find = '      - name: Self-assess (PSMutant mutation testing, one part)'
+        @(Get-PSCxSwallowedFailureFault -Line (Edited -Find $find -Replace $find, '        shell: "pwsh" # why')) -join ' ' | Should-Be ''
     }
 
     It 'catches continue-on-error on <Where>' -ForEach @(

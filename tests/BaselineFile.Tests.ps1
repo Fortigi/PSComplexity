@@ -365,15 +365,103 @@ Describe 'a baseline used from another directory, or spelt another way (#231)' {
         [string]$script:said | Should-BeLikeString "Dropping the entries of src/z.ps1: not there, or excluded by the config. The files the baseline names were looked up from '*src'."
     }
 
-    It 'records nothing outside a repository, and uses nothing recorded' {
+    It 'records nothing outside a repository' {
         $p = Baseline -Units @(Entry)
-        Directed $p 'src' | Out-Null
         Push-Location $script:blWork
         try { Write-PSCxBaselineFile @script:gateArgs -Path $p -Unit @(Unit) -WarningVariable warned 3>$null }
         finally { Pop-Location }
         $doc = Get-Content -LiteralPath $p -Raw | ConvertFrom-Json
         "[$($doc.directory)] $($doc.units.file)" | Should-Be '[] src/A.ps1'
         @($warned).Count | Should-Be 0
+    }
+}
+
+Describe 'a baseline with a directory, in a copy without .git (#269)' {
+    BeforeAll {
+        function script:Copied {
+            # A copy with the given files, and a baseline at -At that records -Directory.
+            param([string[]]$File, [string]$At, [string]$Directory, [object[]]$Units = @(Entry))
+            $script:copy = Join-Path ([System.IO.Path]::GetFullPath($script:blWork)) "copy-$([System.Guid]::NewGuid().ToString('N'))"
+            foreach ($f in $File + $At) {
+                New-Item -ItemType Directory -Path (Split-Path -Parent (Join-Path $script:copy $f)) -Force | Out-Null
+                Set-Content -LiteralPath (Join-Path $script:copy $f) -Value '1'
+            }
+            $script:copied = Join-Path $script:copy $At
+            [ordered]@{ schemaVersion = 1; metricVersion = 1; generatedAt = '2026-01-01T00:00:00Z'; directory = $Directory; units = $Units } |
+                ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $script:copied
+        }
+        function script:RunFrom {
+            param([string]$Directory, [object[]]$Unit, [switch]$Update)
+            $run = @{ Path = $script:copied; Unit = $Unit; Accept = @(); MaxCyclomatic = 15; MaxCognitive = 15; MetricVersion = 1; PathComparison = $script:PathCmp }
+            Push-Location (Join-Path $script:copy $Directory)
+            try { if ($Update) { Write-PSCxBaselineFile @run } else { Get-PSCxBaselineState @run } } finally { Pop-Location }
+        }
+        $script:both = 'src/A.ps1', 'pkg/src/A.ps1'
+    }
+
+    It 'holds the package it was written in, and not the root, by the end of the path' {
+        Copied $script:both 'pkg/base.json' 'pkg'
+        (RunFrom '.' @(Unit -File 'pkg/src/A.ps1')).Count | Should-Be 1
+        (RunFrom 'pkg' @(Unit)).Count | Should-Be 1
+        { RunFrom '.' @(Unit) } | Should-Throw -ExceptionMessage "*pkg/src/A.ps1 Invoke-Thing is recorded but no such unit*looked up from '*pkg'. *"
+    }
+
+    It 'finds the package from the root when the baseline is kept outside it: <At>' -ForEach @(@{ At = 'base.json' }, @{ At = 'baselines/base.json' }) {
+        Copied $script:both $At 'pkg'
+        (RunFrom '.' @(Unit -File 'pkg/src/A.ps1')).Count | Should-Be 1
+        (RunFrom 'pkg' @(Unit)).Count | Should-Be 1
+        { RunFrom '.' @(Unit) } | Should-Throw -ExceptionMessage "*pkg/src/A.ps1 Invoke-Thing is recorded but no such unit*looked up from '*pkg'. *"
+        # The root need not hold the name at all.
+        Copied 'pkg/src/A.ps1' $At 'pkg'
+        (RunFrom '.' @(Unit -File 'pkg/src/A.ps1')).Count | Should-Be 1
+    }
+
+    It 'refuses when two directories can be meant, in the gate and in an update' {
+        # Written in the root and kept in the package. Nothing says which of the two src/A.ps1 it holds.
+        Copied $script:both 'pkg/base.json' '.'
+        $before = Get-Content -LiteralPath $script:copied -Raw
+        $refusal = { param($First, $Second) "Cannot use the baseline *base.json : its directory '.' is a path from the root of the repository, and there is no .git here*These all hold a file it names: '$First', '$Second'. Keep .git in this copy, or*" }
+        $pkg = Join-Path $script:copy 'pkg'
+        foreach ($case in @('pkg', (& $refusal $pkg $script:copy)), @('.', (& $refusal $script:copy $pkg))) {
+            { RunFrom $case[0] @(Unit) } | Should-Throw -ExceptionMessage $case[1]
+            { RunFrom $case[0] @(Unit) -Update } | Should-Throw -ExceptionMessage $case[1]
+        }
+        Get-Content -LiteralPath $script:copied -Raw | Should-Be $before
+        # As the message says to: with an empty .git the root is known.
+        New-Item -ItemType Directory -Path (Join-Path $script:copy '.git') | Out-Null
+        (RunFrom '.' @(Unit)).Count | Should-Be 1
+        { RunFrom 'pkg' @(Unit) } | Should-Throw -ExceptionMessage '*/src/A.ps1 Invoke-Thing is recorded but no such unit*'
+    }
+
+    It 'refuses when the folder was renamed and the root has the file too' {
+        Copied $script:both 'pkg/base.json' 'old'
+        { RunFrom '.' @(Unit) } | Should-Throw -ExceptionMessage "*its directory 'old' is a path*"
+    }
+
+    It 'works when only one directory holds the files, wherever it ended up' {
+        # A package copied on its own: no path ends in pkg any more.
+        Copied 'src/A.ps1' 'ci/base.json' 'pkg'
+        (RunFrom '.' @(Unit)).Count | Should-Be 1
+        (RunFrom 'ci' @(Unit -File ((Join-Path $script:copy 'src/A.ps1').Replace([System.IO.Path]::DirectorySeparatorChar, '/')))).Count | Should-Be 1
+    }
+
+    It 'keeps the recorded directory in an update, and records none when no file is found' {
+        Copied $script:both 'pkg/base.json' 'pkg'
+        RunFrom '.' @(Unit -File 'pkg/src/A.ps1' -Cyc 19) -Update
+        $doc = Get-Content -LiteralPath $script:copied -Raw | ConvertFrom-Json
+        "$($doc.directory) $($doc.units.file) $($doc.units.cyclomatic)" | Should-Be 'pkg src/A.ps1 19'
+        Copied 'src/A.ps1' 'base.json' 'pkg' @()
+        RunFrom '.' @(Unit -Cyc 1 -Cog 1) -Update
+        (Get-Content -LiteralPath $script:copied -Raw | ConvertFrom-Json).directory | Should-Be ''
+    }
+
+    It 'compares the end of the path as the comparison it is given does' {
+        Copied $script:both 'pkg/base.json' 'PKG'
+        # The two directories as given, because whether PKG is there depends on the disk.
+        Mock Get-PSCxHoldingDirectory { $script:copy; Join-Path $script:copy 'pkg' }
+        $ask = @{ Document = (Get-Content -LiteralPath $script:copied -Raw | ConvertFrom-Json); Path = $script:copied; Start = (Join-Path $script:copy 'pkg'); Root = $script:copy }
+        @(Get-PSCxRecordedDirectory @ask -PathComparison OrdinalIgnoreCase) | Should-BeCollection @(Join-Path $script:copy 'pkg')
+        @(Get-PSCxRecordedDirectory @ask -PathComparison Ordinal).Count | Should-Be 2
     }
 }
 

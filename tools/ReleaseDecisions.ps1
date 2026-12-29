@@ -779,7 +779,9 @@ function Get-PSCxSwallowedFailureFault {
           of the matrix still counts as success.
         - A job with an `os` matrix that does not run on `matrix.os`. Every leg then runs on one
           system, under names that say otherwise.
-        - An `os` matrix that does not name both systems.
+        - An `os` matrix that does not name both systems, or an `os` key in a form or place these rules
+          do not read, such as one in quotes or under `include`.
+        - A `shell` other than plain `pwsh`. One with a command line of its own can end with exit 0.
         - No `if: always()` on the aggregate. A failed job then SKIPS it, and GitHub accepts a
           skipped required check as passed.
     #>
@@ -792,16 +794,21 @@ function Get-PSCxSwallowedFailureFault {
     $faults = [System.Collections.Generic.List[string]]::new()
     $job = ''
     $always = $false
-    $hasOs = [System.Collections.Generic.List[string]]::new()
+    $osOf = [ordered]@{}
+    $inOs = $false
     $runsOnOs = [System.Collections.Generic.List[string]]::new()
     foreach ($l in Get-PSCxWorkflowKeyLine -Line $Line) {
         if ($l -match '^  ([\w-]+):') { $job = $Matches[1] }
         if ($job -eq $Aggregate -and $l -match '^    if:\s*(always\(\)|\$\{\{\s*always\(\)\s*\}\})\s*$') { $always = $true }
-        if ($l -match '^        os:(.*)$') {
-            $hasOs.Add($job)
-            if ($Matches[1] -notmatch '^\s*\[\s*(ubuntu-latest\s*,\s*windows-latest|windows-latest\s*,\s*ubuntu-latest)\s*\]\s*$') {
-                $faults.Add("The job '$job' has the os matrix '$($Matches[1].Trim())', so it does not run on both systems. Write os: [ubuntu-latest, windows-latest].")
-            }
+        # The list may go on over the next lines, as `- windows-latest` or inside the brackets.
+        if ($l -match '^        os:(.*)$') { $osOf[$job] = $Matches[1].Trim(); $inOs = $true }
+        elseif ($inOs -and $l -match '^(?: {9,}|        (?=[-\]]))(.*)$') { $osOf[$job] = "$($osOf[$job]) $($Matches[1].Trim())".Trim() }
+        elseif ($l.Trim()) { $inOs = $false }
+        if ($l -match '(^|[\s{,])["'']?os["'']?\s*:' -and $l -notmatch '^        os:|exclude') {
+            $faults.Add("The job '$job' has an os matrix that cannot be read: '$($l.Trim())'. Write it under 'matrix:' as os: [ubuntu-latest, windows-latest].")
+        }
+        if ($l -match '\bshell["'']?\s*:(.*)$' -and (ConvertFrom-PSCxYamlScalar -Text $Matches[1]) -cne 'pwsh') {
+            $faults.Add("The job '$job' has the shell '$($Matches[1].Trim())', which can end well after a command failed. Write shell: pwsh.")
         }
         if ($l -match '^    runs-on:\s*\$\{\{\s*matrix\.os\s*\}\}\s*$') { $runsOnOs.Add($job) }
         if ($l -match 'continue-on-error') {
@@ -811,7 +818,11 @@ function Get-PSCxSwallowedFailureFault {
             $faults.Add("The job '$job' has 'exclude', so a leg of its matrix can disappear while the job still counts as success.")
         }
     }
-    foreach ($o in $hasOs) {
+    foreach ($o in $osOf.Keys) {
+        $names = @([regex]::Matches($osOf[$o], '[\w.-]*\w[\w.-]*').Value | Sort-Object)
+        if (($names -join ' ') -cne 'ubuntu-latest windows-latest') {
+            $faults.Add("The job '$o' has the os matrix '$($osOf[$o])', so it does not run on both systems. Write os: [ubuntu-latest, windows-latest].")
+        }
         if ($o -notin $runsOnOs) {
             $faults.Add("The job '$o' has an os matrix but does not say 'runs-on: `${{ matrix.os }}', so its legs do not run on the systems they are named after.")
         }

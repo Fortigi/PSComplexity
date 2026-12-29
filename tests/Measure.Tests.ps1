@@ -2125,6 +2125,27 @@ Describe 'a baseline for more, or for another place, than the run (#232, #257)' 
             Should-Throw -ExceptionMessage '*new/src/a.ps1 Get-Big is recorded but no such unit*'
     }
 
+    It 'excuses no file of the root, or of the package, in a copy without .git (#269)' {
+        # Beside the repository of the other tests, so that none is found from here.
+        $copy = "$script:d232-copy"
+        $name = "../$(Split-Path -Leaf $copy)"
+        foreach ($d in '.git', 'src', 'pkg/src') { New-Item -ItemType Directory -Path (Join-Path $copy $d) -Force | Out-Null }
+        foreach ($d in 'src', 'pkg/src') { Copy-Item -LiteralPath (Join-Path $script:d232 'src/a.ps1') -Destination (Join-Path $copy "$d/a.ps1") }
+        In232 "$name/pkg" { Test-PSComplexity @script:gate232 -NoConfig -Path ./src -BaselineFile ./own.json -UpdateBaseline } | Should-BeTrue
+        In232 $name { Test-PSComplexity @script:gate232 -NoConfig -Path ./src -BaselineFile ./pkg/root.json -UpdateBaseline } | Should-BeTrue
+        In232 "$name/pkg" { Test-PSComplexity @script:gate232 -NoConfig -Path ./src -BaselineFile ../above.json -UpdateBaseline } | Should-BeTrue
+        Remove-Item -LiteralPath (Join-Path $copy '.git') -Recurse -Force
+        # The package's own holds the package, and not the same name in the root, wherever it is kept.
+        foreach ($file in './pkg/own.json', './above.json') {
+            In232 $name { Test-PSComplexity @script:gate232 -NoConfig -Path ./pkg/src -BaselineFile $file } | Should-BeTrue
+            { In232 $name { Test-PSComplexity @script:gate232 -NoConfig -Path ./src/a.ps1 -BaselineFile $file } } |
+                Should-Throw -ExceptionMessage '*pkg/src/a.ps1 Get-Big is recorded but no such unit*'
+        }
+        # The root's, kept in the package, does not say which of the two it holds.
+        { In232 "$name/pkg" { Test-PSComplexity @script:gate232 -NoConfig -Path ./src -BaselineFile ./root.json } } |
+            Should-Throw -ExceptionMessage "Cannot use the baseline *root.json : its directory '.' is a path from the root of the repository, and there is no .git here*"
+    }
+
     It 'follows a file that is renamed, with -AllowNew' {
         $one = Join-Path $script:d232 'one'
         New-Item -ItemType Directory -Path $one | Out-Null
