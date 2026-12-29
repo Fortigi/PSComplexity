@@ -5,15 +5,6 @@ All notable changes to PSComplexity are documented here. Format follows
 
 ## [Unreleased]
 
-## [0.8.3] - 2026-12-29
-
-### For consumers
-
-**In a copy without `.git`, a second copy of the package above it no longer gets the baseline refused.** With
-`out/copy/pkg` and `out/pkg`, both can be the folder a baseline of `pkg` was written for. The gate and
-`-UpdateBaseline` now take the one the baseline is in. If it is in neither, or one copy is inside the other,
-they still refuse it and name both folders.
-
 ## [0.8.2] - 2026-12-29
 
 ### For consumers

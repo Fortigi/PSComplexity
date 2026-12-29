@@ -416,25 +416,22 @@ Describe 'a baseline with a directory, in a copy without .git (#269)' {
         (RunFrom '.' @(Unit -File 'pkg/src/A.ps1')).Count | Should-Be 1
     }
 
-    It 'takes the copy the baseline is in when another one sits above it: <At> (#273)' -ForEach @(
-        @{ At = 'copy/pkg/own.json' }, @{ At = 'copy/pkg/ci/own.json' }
-    ) {
-        Copied 'copy/pkg/src/A.ps1', 'pkg/src/A.ps1' $At 'pkg'
-        foreach ($case in @('copy/pkg', 'src/A.ps1'), @('copy', 'pkg/src/A.ps1'), @('.', 'copy/pkg/src/A.ps1')) {
-            (RunFrom $case[0] @(Unit -File $case[1])).Count | Should-Be 1
-        }
-        # And not the other copy.
-        { RunFrom '.' @(Unit -File 'pkg/src/A.ps1') } | Should-Throw -ExceptionMessage '*copy/pkg/src/A.ps1 Invoke-Thing is recorded but no such unit*'
-    }
-
-    It 'refuses when the baseline is in none of the copies, or in two: <At> (#273)' -ForEach @(
-        @{ At = 'copy/base.json'; File = 'copy/pkg/src/A.ps1', 'pkg/src/A.ps1' }
-        # Its name starts as the package's does, and that is not inside it.
-        @{ At = 'copy/pkg-old/base.json'; File = 'copy/pkg/src/A.ps1', 'pkg/src/A.ps1' }
-        @{ At = 'pkg/pkg/base.json'; File = 'pkg/pkg/src/A.ps1', 'pkg/src/A.ps1' }
+    It 'refuses two copies of the package, also when the baseline is in one of them: <At> (#273)' -ForEach @(
+        @{ At = 'copy/pkg/own.json'; File = 'copy/pkg/src/A.ps1', 'pkg/src/A.ps1'; Root = 'copy' }
+        @{ At = 'copy/base.json'; File = 'copy/pkg/src/A.ps1', 'pkg/src/A.ps1'; Root = 'copy' }
+        # Where it is does not say which it holds: kept in the outer one, or in another package of the same
+        # name, it can be the baseline of the other file.
+        @{ At = 'pkg/own.json'; File = 'pkg/pkg/src/A.ps1', 'pkg/src/A.ps1'; Root = 'pkg' }
+        @{ At = 'services/pkg/b.json'; File = 'pkg/src/A.ps1', 'services/pkg/src/A.ps1'; Root = '.' }
     ) {
         Copied $File $At 'pkg'
-        { RunFrom '.' @(Unit -File $File[0]) } | Should-Throw -ExceptionMessage "*These all hold a file it names: '*pkg', '*pkg'. Keep*"
+        foreach ($f in $File) {
+            { RunFrom '.' @(Unit -File $f) } | Should-Throw -ExceptionMessage "*These all hold a file it names: '*pkg', '*pkg'. Keep .git in this copy, or make an empty folder of that name in its root."
+        }
+        # As the message says to. Then it holds the one it was written for, and not the other.
+        New-Item -ItemType Directory -Path (Join-Path $script:copy "$Root/.git") | Out-Null
+        (RunFrom '.' @(Unit -File $File[0])).Count | Should-Be 1
+        { RunFrom '.' @(Unit -File $File[1]) } | Should-Throw -ExceptionMessage "*$($File[0]) Invoke-Thing is recorded but no such unit*"
     }
 
     It 'takes a folder of the recorded name inside a package copied under another name, unless told (#273)' {
@@ -445,14 +442,6 @@ Describe 'a baseline with a directory, in a copy without .git (#269)' {
         Copied $files 'app/own.json' 'app'
         (RunFrom 'app' @(Unit)).Count | Should-Be 1
         { RunFrom 'app' @(Unit -File 'pkg/src/A.ps1') } | Should-Throw -ExceptionMessage '*src/A.ps1 Invoke-Thing is recorded but no such unit*'
-    }
-
-    It 'compares the directory the baseline is in as the comparison it is given does' {
-        Copied $script:both 'PKG/base.json' 'pkg'
-        Mock Get-PSCxHoldingDirectory { Join-Path $script:copy 'pkg'; Join-Path $script:copy 'other/pkg' }
-        $ask = @{ Document = (Get-Content -LiteralPath $script:copied -Raw | ConvertFrom-Json); Path = $script:copied; Start = (Join-Path $script:copy 'PKG'); Root = $script:copy }
-        @(Get-PSCxRecordedDirectory @ask -PathComparison OrdinalIgnoreCase) | Should-BeCollection @(Join-Path $script:copy 'pkg')
-        @(Get-PSCxRecordedDirectory @ask -PathComparison Ordinal).Count | Should-Be 2
     }
 
     It 'refuses when two directories can be meant, in the gate and in an update' {
