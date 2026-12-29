@@ -16,8 +16,11 @@ function Resolve-PSCxBaselineEntry {
     # The baseline's entries named as this run's records are, in place, and the directory they were
     # written against -- nothing when no file they name is there.
     #
-    # An entry's file is relative to the directory the gate ran in when the baseline was written. The
-    # baseline can say that nowhere, so it is looked for: Get-PSCxNameBase.
+    # An entry's file is relative to the directory the gate ran in when the baseline was written, which
+    # the baseline records. Looking for it instead can only guess: a package and the root of its
+    # repository can both have a src/a.ps1, and a wrong guess lets one excuse the other's (#257). So the
+    # guess, Get-PSCxNameBase, is for a baseline from before 0.8.1, and for a recorded directory that is
+    # not on this machine.
     [OutputType([string])]
     [CmdletBinding()]
     param(
@@ -28,7 +31,9 @@ function Resolve-PSCxBaselineEntry {
     )
     $root = Get-PSCxWorkingRoot
     $start = Split-Path -Parent (Get-PSCxFullPath -Path $Path -Root $root)
-    return Resolve-PSCxEntryFile -Entry @($Document.units) -Start $start -Root $root -PathComparison $PathComparison
+    $written = $Document.directory ? (Get-PSCxWrittenFull -Path $Document.directory -Root $start) : ''
+    if (-not [System.IO.Directory]::Exists($written)) { $written = '' }
+    return Resolve-PSCxEntryFile -Entry @($Document.units) -Start $start -Root $root -PathComparison $PathComparison -Written $written
 }
 
 function Get-PSCxNameBaseHint {
@@ -43,7 +48,8 @@ function Get-PSCxNameBaseHint {
     )
     if ($Base) { return "The files it names were looked up from '$Base'. " }
     return "None of the files it names is there, seen from '$(Get-PSCxWorkingRoot)' or from the " +
-        "baseline's own directory up. They are relative to the directory the gate ran in when it was written, so run it there. "
+        "baseline's own directory up. They are relative to the directory the gate ran in when it was written: run it there, " +
+        'or, if those files are gone, update the baseline from there. '
 }
 
 function Get-PSCxBaselineState {
@@ -108,16 +114,20 @@ function Get-PSCxBaselineLossFault {
         [Parameter(Mandatory)] [AllowEmptyCollection()] [AllowEmptyString()] [string[]]$Excluded,
         # The directory the entries were written against, or empty when none of their files is there.
         [Parameter(Mandatory)] [AllowEmptyString()] [string]$Base,
+        # The directory the baseline is in.
+        [Parameter(Mandatory)] [string]$Start,
         [Parameter(Mandatory)] [string]$Root,
         [Parameter(Mandatory)] [System.StringComparison]$PathComparison
     )
     $answered = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::FromComparison($PathComparison))
     foreach ($file in @($Unit | ForEach-Object { [string]$_.File }) + $Excluded) { [void]$answered.Add($file) }
     $unread = @($Entry | ForEach-Object { [string]$_.file } | Where-Object { $_ -and -not $answered.Contains($_) } | Select-Object -Unique)
-    # With no directory to read the names from, a file that is not there is as likely looked for in the
-    # wrong place as deleted.
+    # When none of the files is there, they are gone, or the run is in the wrong directory. From the
+    # baseline's own directory or one above it they are taken as gone, or an update could never follow
+    # a renamed folder. From anywhere else nothing says which.
+    $unsure = -not $Base -and -not (@(Get-PSCxDirectoryAbove -Directory $Start) | Where-Object { $_.Equals($Root, $PathComparison) })
     $lost = @($unread | Where-Object {
-            (-not $Base -and -not [System.IO.Path]::IsPathRooted($_)) -or
+            ($unsure -and -not [System.IO.Path]::IsPathRooted($_)) -or
             [System.IO.File]::Exists((Get-PSCxFullPath -Path $_ -Root $Root))
         })
     if ($lost.Count -eq 0) { return }
@@ -164,10 +174,11 @@ function Write-PSCxBaselineFile {
     $comparable = $null -ne $existing -and -not (Get-PSCxBaselineDocumentFault -Document $existing `
             -MetricVersion $MetricVersion -SchemaVersion (Get-PSCxBaselineSchemaVersion))
     $root = Get-PSCxWorkingRoot
+    $start = Split-Path -Parent (Get-PSCxFullPath -Path $Path -Root $root)
     $base = Resolve-PSCxBaselineEntry -Document $existing -Path $Path -PathComparison $PathComparison
     # Across a metric version change too: the old numbers mean nothing there, but the file would still
     # lose the units nobody measured.
-    $loss = Get-PSCxBaselineLossFault -Entry @($existing.units) -Unit $Unit -Excluded $Excluded -Base $base -Root $root -PathComparison $PathComparison
+    $loss = Get-PSCxBaselineLossFault -Entry @($existing.units) -Unit $Unit -Excluded $Excluded -Base $base -Start $start -Root $root -PathComparison $PathComparison
     if ($loss) { throw "Refusing to update $Path : $loss" }
     if ($comparable) {
         $map = Get-PSCxBaselineMap -Entry @($existing.units) -PathComparison $PathComparison
@@ -182,14 +193,17 @@ function Write-PSCxBaselineFile {
             Write-Warning "Recording $($a.File) $($a.Unit) at cyclomatic $($a.Cyclomatic), cognitive $($a.Cognitive): new to the baseline."
         }
     }
+    # Written against the directory the file already uses, so an update from another directory changes
+    # scores and not every name in it.
+    $against = $base ? $base : $root
     $document = Get-PSCxBaselineDocument -Unit $Unit -Accept $Accept `
         -MaxCyclomatic $MaxCyclomatic -MaxCognitive $MaxCognitive `
         -MetricVersion $MetricVersion -SchemaVersion (Get-PSCxBaselineSchemaVersion) `
-        -GeneratedAt (Get-Date) -PathComparison $PathComparison -FileCeiling $FileCeiling
-    # Written against the directory the file already uses, so an update from another directory changes
-    # scores and not every name in it. Sorted again, because the names are what it is sorted by.
+        -GeneratedAt (Get-Date) -PathComparison $PathComparison -FileCeiling $FileCeiling `
+        -Directory ([System.IO.Path]::GetRelativePath($start, $against).Replace([System.IO.Path]::DirectorySeparatorChar, '/'))
+    # Sorted again, because the names are what it is sorted by.
     foreach ($u in $document.units) {
-        $u.file = Get-PSCxRelativePath -Path (Get-PSCxFullPath -Path $u.file -Root $root) -Root ($base ? $base : $root) -PathComparison $PathComparison
+        $u.file = Get-PSCxRelativePath -Path (Get-PSCxFullPath -Path $u.file -Root $root) -Root $against -PathComparison $PathComparison
     }
     $document.units = @($document.units | Sort-Object file, unit)
     Save-PSCxDocument -Path $Path -Document $document

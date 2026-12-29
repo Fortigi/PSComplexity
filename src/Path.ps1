@@ -229,15 +229,12 @@ function Get-PSCxNameBase {
     # any of them.
     #
     # A baseline or a report names files relative to where the gate ran, and does not say where that
-    # was. Tried are Start and the directories above it, up to the repository root -- outside a
-    # repository only Start, because there is no place to stop -- and then the working directory.
+    # was. The working directory comes first, so a file used where it was written means what it always
+    # meant. Then Start and the directories above it, up to the repository root; outside a repository
+    # only Start, because there is no place to stop.
     #
-    # The one holding the MOST of the files decides, not the first that holds any: a package and the
-    # root of its repository can both have a src/a.ps1, and one such file must not move the whole list
-    # (#257). Nor may one deleted file, which is why not all of them have to be there.
-    #
-    # Between equals the one nearest the list wins, and the working directory comes last. The other way
-    # round, a package's baseline used from the root would excuse the root's file of the same name.
+    # One name that is there decides it. Asking for all of them would let one deleted file move the
+    # whole list to another directory.
     [OutputType([string])]
     [CmdletBinding()]
     param(
@@ -247,18 +244,11 @@ function Get-PSCxNameBase {
     )
     # A full path is there whatever the directory, so it says nothing about which one was meant.
     $relative = @($Name | Where-Object { $_ -and -not [System.IO.Path]::IsPathRooted($_) } | Select-Object -Unique)
-    $most = 0
-    $base = $null
-    foreach ($directory in @(Get-PSCxDirectoryAbove -Directory $Start) + @($Root) | Select-Object -Unique) {
-        # Nothing can beat a directory that holds them all, and every look costs a list of files.
-        if ($most -eq $relative.Count) { break }
-        $there = @($relative | Where-Object { [System.IO.File]::Exists((Resolve-PSCxWrittenPath -Path $_ -Root $directory)) }).Count
-        if ($there -gt $most) {
-            $most = $there
-            $base = $directory
+    foreach ($directory in @($Root) + @(Get-PSCxDirectoryAbove -Directory $Start)) {
+        foreach ($n in $relative) {
+            if ([System.IO.File]::Exists((Resolve-PSCxWrittenPath -Path $n -Root $directory))) { return $directory }
         }
     }
-    return $base
 }
 
 function Get-PSCxDirectoryAbove {
@@ -287,9 +277,11 @@ function Resolve-PSCxEntryFile {
         # Where to look when the names are not relative to Root.
         [Parameter(Mandatory)] [string]$Start,
         [Parameter(Mandatory)] [string]$Root,
-        [Parameter(Mandatory)] [System.StringComparison]$PathComparison
+        [Parameter(Mandatory)] [System.StringComparison]$PathComparison,
+        # The directory the names were written against, where the document says so. Nothing is looked for then.
+        [string]$Written
     )
-    $base = Get-PSCxNameBase -Name @($Entry | ForEach-Object { [string]$_.file }) -Start $Start -Root $Root
+    $base = $Written ? $Written : (Get-PSCxNameBase -Name @($Entry | ForEach-Object { [string]$_.file }) -Start $Start -Root $Root)
     foreach ($e in $Entry) {
         if ($e.file) { $e.file = Get-PSCxRecordName -Path $e.file -Base ($base ? $base : $Root) -Root $Root -PathComparison $PathComparison }
     }

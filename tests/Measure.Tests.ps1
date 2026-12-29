@@ -2051,6 +2051,32 @@ Describe 'a baseline for more, or for another place, than the run (#232, #257)' 
         { In232 '.' { Test-PSComplexity @script:gate232 -NoConfig -Path ./src/a.ps1 -BaselineFile ./pkg/base.json } } |
             Should-Throw -ExceptionMessage '*pkg/src/a.ps1 Get-Big is recorded but no such unit*looked up from*pkg*'
     }
+
+    It 'holds the root to a baseline kept in a package, which has a file of the same name' {
+        In232 '.' { Test-PSComplexity @script:gate232 -NoConfig -Path ./src -BaselineFile ./pkg/root.json -UpdateBaseline } | Should-BeTrue
+        # Recorded, and as a baseline from before 0.8.1, which is read as that version did.
+        foreach ($recorded in $true, $false) {
+            $file = Join-Path $script:d232 'pkg/root.json'
+            if (-not $recorded) {
+                $old = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json | Select-Object -ExcludeProperty directory
+                $old | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $file
+            }
+            In232 '.' { Test-PSComplexity @script:gate232 -NoConfig -Path ./src -BaselineFile ./pkg/root.json } | Should-BeTrue
+            # The package's unit has the same name and scores, and was never recorded.
+            { In232 '.' { Test-PSComplexity @script:gate232 -NoConfig -Path ./pkg/src/a.ps1 -BaselineFile ./pkg/root.json } } |
+                Should-Throw -ExceptionMessage '*: src/a.ps1 Get-Big is recorded but no such unit*'
+        }
+    }
+
+    It 'follows a file that is renamed, with -AllowNew' {
+        $one = Join-Path $script:d232 'one'
+        New-Item -ItemType Directory -Path $one | Out-Null
+        Set-Content -LiteralPath (Join-Path $one 'x.ps1') -Value 'function Get-Big($a) { if ($a) { if ($a -gt 1) { 1 } } }'
+        In232 '.' { Test-PSComplexity @script:gate232 -NoConfig -Path ./one -BaselineFile ./one.json -UpdateBaseline } | Should-BeTrue
+        Rename-Item -LiteralPath (Join-Path $one 'x.ps1') -NewName 'y.ps1'
+        In232 '.' { Test-PSComplexity @script:gate232 -NoConfig -Path ./one -BaselineFile ./one.json -UpdateBaseline -AllowNew } | Should-BeTrue
+        (Get-Content -LiteralPath (Join-Path $script:d232 'one.json') -Raw | ConvertFrom-Json).units.file | Should-Be 'one/y.ps1'
+    }
 }
 
 Describe 'a path the gate cannot read is refused, not skipped' {

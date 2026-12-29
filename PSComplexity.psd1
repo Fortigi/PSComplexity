@@ -22,7 +22,7 @@
             ReleaseNotes = 'PSComplexity 0.8.1
 
 - -UpdateBaseline no longer drops the entries of files it did not read.
-- A package''s baseline works from the repository root when the root has a file of the same name.
+- A baseline records the directory its file names are relative to.
 - A changed file on a mapped drive with a disk quota is no longer passed over.
 
 Full release notes: https://github.com/Fortigi/PSComplexity/releases/tag/v0.8.1'

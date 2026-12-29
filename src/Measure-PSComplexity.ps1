@@ -414,9 +414,10 @@ function Test-PSComplexity {
         -Accept, or it IMPROVED and the recorded number is now larger than reality. That last one
         is the ratchet tightening; -UpdateBaseline is the one-command fix.
 
-        Its files are named relative to the directory the gate ran in when it was written. That is
-        looked for from the baseline's own directory upward, to the repository root, and in the working
-        directory: the one holding most of the files is taken, and the first of them in a tie.
+        Its files are named relative to the directory the gate ran in when it was written, which the
+        file records. For a baseline from before 0.8.1, that is the working directory when any of them
+        is there, or else the first that holds one from the baseline's own directory upward, to the
+        repository root.
 
         An entry is keyed by file and unit, never by line, because a line number moves whenever
         anything above it is edited. A unit whose name carries an ordinal -- Get-Thing#2, how

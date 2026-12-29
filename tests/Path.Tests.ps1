@@ -270,38 +270,12 @@ Describe 'the directory a list of names was written against (#231)' {
         }
     }
 
-    It 'is the working directory when only that holds one of the files' {
+    It 'is the working directory when any of the files is there' {
         Base 'src/gone.ps1', 'src/a.ps1' 'ci' | Should-Be $script:repo
-        # Not above Start: only the working directory itself can give this answer.
-        Base 'src/b.ps1' 'ci' 'pkg' | Should-Be (Join-Path $script:repo 'pkg')
-    }
-
-    It 'is the directory holding most of the files, whichever is looked at first (#257)' {
-        $pkg = Join-Path $script:repo 'pkg'
-        Set-Content -LiteralPath (Join-Path $pkg 'src/a.ps1') -Value '1'
-        Set-Content -LiteralPath (Join-Path $script:repo 'src/c.ps1') -Value '1'
-        Set-Content -LiteralPath (Join-Path $script:repo 'src/d.ps1') -Value '1'
-        try {
-            # A package's list used from the root, which has a file of the same name.
-            Base 'src/a.ps1', 'src/b.ps1', 'src/gone.ps1' 'pkg' | Should-Be $pkg
-            # And the root's list used from the package.
-            Base 'src/a.ps1', 'src/c.ps1' '.' 'pkg' | Should-Be $script:repo
-            # Most, not first: pkg holds two of these and the root three.
-            Base 'src/a.ps1', 'src/b.ps1', 'src/c.ps1', 'src/d.ps1' 'pkg' | Should-Be $script:repo
-            # Equal: the one nearest the list, not where the gate runs.
-            Base 'src/a.ps1' 'pkg' | Should-Be $pkg
-            Base 'src/a.ps1' '.' 'pkg' | Should-Be $script:repo
-        }
-        finally { Remove-Item -LiteralPath (Join-Path $pkg 'src/a.ps1'), (Join-Path $script:repo 'src/c.ps1'), (Join-Path $script:repo 'src/d.ps1') }
-    }
-
-    It 'looks no further than a directory that holds them all, and in each directory once' {
-        Mock Resolve-PSCxWrittenPath { Join-Path $Root $Path }
-        Base 'src/b.ps1' 'pkg' | Should-Be (Join-Path $script:repo 'pkg')
-        Should-Invoke Resolve-PSCxWrittenPath -Times 1 -Exactly
-        # From the root, with the list there: one directory, not the same one twice.
-        Base 'src/a.ps1', 'src/gone.ps1' '.' | Should-Be $script:repo
-        Should-Invoke Resolve-PSCxWrittenPath -Times 3 -Exactly
+        # Also when they are under Start too: a file used where it was written keeps its meaning.
+        Set-Content -LiteralPath (Join-Path $script:repo 'pkg/src/a.ps1') -Value '1'
+        try { Base 'src/a.ps1' 'pkg' | Should-Be $script:repo }
+        finally { Remove-Item -LiteralPath (Join-Path $script:repo 'pkg/src/a.ps1') }
     }
 
     It 'is found from Start upward, seen from <From>' -ForEach @(
@@ -347,6 +321,15 @@ Describe 'Resolve-PSCxEntryFile' {
         $entry = EntryOf '.\src\gone.ps1'
         Resolve-PSCxEntryFile -Entry $entry -Start $script:entryRoot -Root $script:entryRoot -PathComparison $script:PathCmp | Should-BeNull
         $entry.file | Should-Be 'src/gone.ps1'
+    }
+
+    It 'reads them from the directory the document names, whatever is there' {
+        # src/a.ps1 is under Root too, and in neither place is src/gone.ps1.
+        $entry = EntryOf 'src/a.ps1', 'src/gone.ps1'
+        $written = Join-Path $script:entryRoot 'pkg'
+        Resolve-PSCxEntryFile -Entry $entry -Start $script:entryRoot -Root $script:entryRoot -Written $written -PathComparison $script:PathCmp |
+            Should-Be $written
+        $entry.file -join '|' | Should-Be 'pkg/src/a.ps1|pkg/src/gone.ps1'
     }
 
     It 'leaves an entry with no file for the policy to refuse' {

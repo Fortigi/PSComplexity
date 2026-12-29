@@ -361,6 +361,7 @@ The file looks like this:
   "schemaVersion": 1,
   "metricVersion": 3,
   "generatedAt": "2026-08-25T09:12:44Z",
+  "directory": ".",
   "units": [
     { "file": "src/Parser.ps1", "unit": "Read-Token", "cyclomatic": 34, "cognitive": 41 }
   ]
@@ -407,11 +408,15 @@ The third row is the ratchet tightening, and it is deliberately a failure rather
 baseline that keeps a number the code no longer needs has quietly stopped being a baseline.
 
 **A baseline works from any directory in the repository.** Its files are named relative to the directory
-the gate ran in when it was written. The gate looks for that directory from the baseline's own directory
-upward, to the repository root, and in the directory it runs in now. It takes the one that holds most of
-the files, and in a tie the first of them. So a baseline written from the root holds when you run from
-`src`, and a package in a subfolder can keep its own. `-UpdateBaseline` keeps the names as they are in the
-file. A refusal says which directory the names were looked up from, or that no file was found at all.
+the gate ran in when it was written, and `directory` says where that is, seen from the baseline file. So a
+baseline written from the root holds when you run from `src`, and a package in a subfolder can keep its
+own. `-UpdateBaseline` keeps the names as they are in the file. If you move the baseline, change
+`directory` with it. A refusal says which directory the names were looked up from.
+
+A baseline written before 0.8.1 has no `directory` and keeps working. The gate then takes the first
+directory that holds any of its files: the one it runs in, then the baseline's own and the ones above it,
+up to the repository root. When a package and the root have a file of the same name, that can be the wrong
+one. Run `-UpdateBaseline` once, from the directory the baseline was written in, to record it.
 
 **The key is `file` and `unit`, never a line.** A line number moves whenever anything above it is
 edited, and the entry then goes stale although the unit did not change.

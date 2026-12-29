@@ -274,7 +274,7 @@ Describe 'a baseline used from another directory, or spelt another way (#231)' {
     It 'says where it looked when none of the files is there' {
         $p = RepoBaseline @(Entry -File 'gone/A.ps1')
         { InRepo 'src' { Get-PSCxBaselineState @script:gateArgs -Path $p -Unit @(Unit -File 'A.ps1') } } |
-            Should-Throw -ExceptionMessage "*gone/A.ps1 Invoke-Thing is recorded*being gated. None of the files it names is there, seen from '*src' or from the baseline's own directory up. They are relative to *, so run it there. A ratchet that has*"
+            Should-Throw -ExceptionMessage "*gone/A.ps1 Invoke-Thing is recorded*being gated. None of the files it names is there, seen from '*src' or from the baseline's own directory up. They are relative to * was written: run it there, or, if those files are gone, update the baseline from there. A ratchet that has*"
     }
 
     It 'is updated from a subdirectory without renaming what is in it' {
@@ -299,6 +299,34 @@ Describe 'a baseline used from another directory, or spelt another way (#231)' {
         $new = Join-Path $script:blRepo 'ci/new.json'
         InRepo 'src' { Write-PSCxBaselineFile @script:gateArgs -Path $new -Unit @(Unit -File 'A.ps1') }
         FilesIn $new | Should-Be 'A.ps1'
+    }
+
+    It 'records the directory its names are relative to, and keeps to it (#257)' {
+        # Seeded in src, one directory beside the baseline.
+        $p = Join-Path $script:blRepo 'ci/dir.json'
+        InRepo 'src' { Write-PSCxBaselineFile @script:gateArgs -Path $p -Unit @(Unit -File 'A.ps1') }
+        (Get-Content -LiteralPath $p -Raw | ConvertFrom-Json).directory | Should-Be '../src'
+        # The root and the baseline's folder now have an A.ps1 too, which must not matter.
+        $other = (Join-Path $script:blRepo 'A.ps1'), (Join-Path $script:blRepo 'ci/A.ps1')
+        foreach ($o in $other) { Set-Content -LiteralPath $o -Value '1' }
+        try {
+            $m = InRepo '.' { Get-PSCxBaselineState @script:gateArgs -Path $p -Unit @(Unit) }
+            Test-PSCxWithinBaseline -Unit (Unit) -Map $m | Should-BeTrue
+            { InRepo '.' { Get-PSCxBaselineState @script:gateArgs -Path $p -Unit @(Unit -File 'A.ps1') } } |
+                Should-Throw -ExceptionMessage "*src/A.ps1 Invoke-Thing is recorded but no such unit*looked up from '*src'. *"
+            InRepo '.' { Write-PSCxBaselineFile @script:gateArgs -Path $p -Unit @(Unit) }
+            $doc = Get-Content -LiteralPath $p -Raw | ConvertFrom-Json
+            "$($doc.directory) $($doc.units.file)" | Should-Be '../src A.ps1'
+        }
+        finally { Remove-Item -LiteralPath $other }
+    }
+
+    It 'looks for the names when the directory it records is not there' {
+        $p = RepoBaseline @(Entry)
+        $doc = Get-Content -LiteralPath $p -Raw | ConvertFrom-Json
+        $doc | Add-Member -NotePropertyName directory -NotePropertyValue '../nowhere'
+        $doc | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $p
+        (InRepo '.' { Get-PSCxBaselineState @script:gateArgs -Path $p -Unit @(Unit) }).Count | Should-Be 1
     }
 }
 
@@ -344,13 +372,31 @@ Describe 'an update that did not read every file of the baseline (#232)' {
         Update @(Entry -File $gone) -Metric 99 | Should-Be 'src/A.ps1'
     }
 
-    It 'is refused when none of the files is found, because the names may belong to another directory' {
-        { Update @(Entry -File 'lib/X.ps1') } |
-            Should-Throw -ExceptionMessage "*did not read lib/X.ps1, and*None of the files it names is there*so run it there. Run the update over*"
+    It 'drops them all when every file is gone, from the directory of the baseline' {
+        # A whole folder renamed: an update has to be able to follow it.
+        Update @((Entry -File 'lib/X.ps1'), (Entry -File 'lib/Y.ps1')) -Metric 99 | Should-Be 'src/A.ps1'
+    }
+
+    It 'is refused when none of the files is found from elsewhere, because it may be the wrong place' {
+        { Update @(Entry -File 'lib/X.ps1') -From 'tests' } |
+            Should-Throw -ExceptionMessage "*did not read lib/X.ps1, and*None of the files it names is there*update the baseline from there. Run the update over*"
+        Get-Content -LiteralPath $script:lossFile -Raw | Should-Be $script:lossBefore
+    }
+
+    It 'takes a missing file as gone from a directory above the baseline too, in the casing of the file system' {
+        $gone = @{ Entry = @(Entry -File 'lib/X.ps1'); Unit = @(Unit); Excluded = @(); Base = ''; Start = (Join-Path $script:lossRepo 'tests') }
+        Get-PSCxBaselineLossFault @gone -Root $script:lossRepo -PathComparison Ordinal | Should-BeNull
+        Get-PSCxBaselineLossFault @gone -Root $script:lossRepo.ToUpperInvariant() -PathComparison OrdinalIgnoreCase | Should-BeNull
+        Get-PSCxBaselineLossFault @gone -Root $script:lossRepo.ToUpperInvariant() -PathComparison Ordinal | Should-BeLikeString '*lib/X.ps1*'
+    }
+
+    It 'drops nothing silently for a file renamed only in case' -Skip:(-not $IsLinux) {
+        # Read by this run: its unit is one the baseline has never recorded.
+        { Update @(Entry -File 'src/a.ps1') } | Should-Throw -ExceptionMessage '*src/A.ps1 Invoke-Thing*not in the baseline*'
     }
 
     It 'compares the names as the file system does' {
-        $read = @{ Unit = @(Unit); Excluded = @(); Base = ''; Root = $script:lossRepo }
+        $read = @{ Unit = @(Unit); Excluded = @(); Base = ''; Start = (Join-Path $script:lossRepo 'src'); Root = (Join-Path $script:lossRepo 'tests') }
         Get-PSCxBaselineLossFault @read -Entry @(Entry -File 'SRC/a.ps1') -PathComparison OrdinalIgnoreCase | Should-BeNull
         Get-PSCxBaselineLossFault @read -Entry @(Entry -File 'SRC/a.ps1') -PathComparison Ordinal | Should-BeLikeString '*SRC/a.ps1*'
     }

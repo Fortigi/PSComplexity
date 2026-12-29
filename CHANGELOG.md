@@ -15,11 +15,12 @@ now refused, naming the files: run it over every path the baseline covers, with 
 needed. The entries of a file that no longer exists, or that the config excludes, are still dropped. If
 you gate a folder no longer, delete its entries before you update.
 
-**A package's baseline works from the repository root when the root has a file of the same name.** With a
-`src/a.ps1` in both, the gate took the package's entries for the root's files and refused the run. In a
-rare case, a unit with the same name and scores, it even excused the root's file. The directory that holds
-most of the baseline's files is now taken, and in a tie the one nearest the baseline. The refusal says
-which directory that was. No baseline has to be written again.
+**A baseline records the directory its file names are relative to.** With a `src/a.ps1` in a package and in
+the root of its repository, the gate could take the package's entries for the root's file. It then refused
+the run, or in a rare case excused the wrong file. `-UpdateBaseline` now writes that directory into the
+file, and the gate uses it. Baselines without it keep working as they did: run `-UpdateBaseline` once, from
+the directory the baseline was written in, if you have such files. If you move a baseline, change its
+`directory` too. A refusal now says which directory the names were looked up from.
 
 **A changed file on a mapped drive with a disk quota is no longer passed over.** With `-ChangedFile` or
 `-ChangedDiff`, a change on another drive than the path is refused when the two could be one folder. For a
