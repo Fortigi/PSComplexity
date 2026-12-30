@@ -44,6 +44,8 @@ function Get-Fib { param($n) if ($n -le 1) { return $n }; return (Get-Fib ($n - 
     @{ spec = 'EXTENSION -- PowerShell pipeline flow the spec does not cover'; name = 'Where-Object is a conditional'; expected = 1; code = 'function T { param($items) $items | Where-Object { $_ -gt 0 } }' }
     # The intrinsic methods, each paired with the cmdlet case above: the same logic must score
     # the same however it is spelled (#159).
+    @{ spec = 'EXTENSION -- a module name in front changes nothing'; name = 'if inside ForEach-Object with its module in front'; expected = 3; code = 'function T { param($items) $items | Microsoft.PowerShell.Core\ForEach-Object { if ($_) { 1 } } }' }
+    @{ spec = 'EXTENSION -- a module name in front changes nothing'; name = 'Where-Object with its module in front is a conditional'; expected = 1; code = 'function T { param($items) $items | Microsoft.PowerShell.Core\Where-Object { $_ -gt 0 } }' }
     @{ spec = 'EXTENSION -- the method form must cost what the cmdlet form costs'; name = 'if inside the .ForEach() method'; expected = 3; code = 'function T { param($items) $items.ForEach({ if ($_) { 1 } }) }' }
     @{ spec = 'EXTENSION -- the method form must cost what the cmdlet form costs'; name = 'the .Where() method is a conditional'; expected = 1; code = 'function T { param($items) $items.Where({ $_ -gt 0 }) }' }
     @{ spec = 'EXTENSION -- pipeline chains follow the spec B1 run rule'; name = '&& is one run, like -and'; expected = 1; code = 'function T { a && b && c }' }
