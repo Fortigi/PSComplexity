@@ -123,6 +123,8 @@ More: [policy and changes](docs/decisions/policy-and-changes.md).
   `schemaVersion` moves only when a field changes meaning or disappears. A test pins the field list.
 - `ConvertTo-Json` cuts off below its depth without an error. Write documents through `Save-PSCxDocument`,
   which refuses one that was cut off.
+- `Save-PSCxText` writes every file, and resolves the path through PowerShell: .NET does not follow
+  `Set-Location`. Write documents before reporting an error, which may end the command.
 - The module checks a config itself, because `Test-Json` words its messages differently per PowerShell; a
   test holds those checks and `schemas/v1/config.schema.json` to the same answers.
 

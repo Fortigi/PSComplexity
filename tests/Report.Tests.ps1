@@ -634,6 +634,20 @@ Describe 'writing a document' {
         # one this writer uses.
         { Save-PSCxDocument -Path (Join-Path $script:out 'deep.json') -Document (Get-NestedDocument -Levels 13) } |
             Should-Throw -ExceptionMessage '*truncated*'
+        Test-Path -LiteralPath (Join-Path $script:out 'deep.json') | Should-BeFalse
+    }
+
+    It 'writes a text that names a .NET type, which is no sign of truncation (#288)' {
+        $p = Join-Path $script:out 'type-name.json'
+        $reason = 'System.Object[] System.Collections.Hashtable System.Collections.Specialized.OrderedDictionary'
+        Save-PSCxDocument -Path $p -Document ([ordered]@{ reason = $reason })
+        (Get-Content -LiteralPath $p -Raw | ConvertFrom-Json).reason | Should-Be $reason
+    }
+
+    It 'ends the file with one line break' {
+        $p = Join-Path $script:out 'ending.json'
+        Save-PSCxDocument -Path $p -Document 1
+        [System.IO.File]::ReadAllText($p) | Should-Be "1$([System.Environment]::NewLine)"
     }
 }
 
@@ -885,5 +899,32 @@ Describe 'writing a text artefact (#167)' {
         try { Save-PSCxText -Path 'bare.md' -Text 'x' }
         finally { Pop-Location }
         [System.IO.File]::ReadAllText((Join-Path $dir 'bare.md')) | Should-Be 'x'
+    }
+
+    It 'makes a new folder where PowerShell is, not where the process started (#287)' {
+        # The name is this test's own, so nothing else can have made it in the process directory.
+        $dir = Join-Path $script:work "txt-$([System.Guid]::NewGuid().ToString('N'))"
+        $new = "new-$([System.Guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        Push-Location $dir
+        try { Save-PSCxText -Path "$new/s.md" -Text 'x' }
+        finally { Pop-Location }
+        [System.IO.File]::ReadAllText((Join-Path $dir "$new/s.md")) | Should-Be 'x'
+        Test-Path -LiteralPath (Join-Path ([System.IO.Directory]::GetCurrentDirectory()) $new) | Should-BeFalse
+    }
+
+    It 'takes a path on a PowerShell drive, also into a new folder (#287)' {
+        $dir = Join-Path $script:work "txt-$([System.Guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        New-PSDrive -Name PSCxOut -PSProvider FileSystem -Root $dir | Out-Null
+        try { Save-PSCxText -Path 'PSCxOut:/new/s.md' -Text 'x' }
+        finally { Remove-PSDrive -Name PSCxOut }
+        [System.IO.File]::ReadAllText((Join-Path $dir 'new/s.md')) | Should-Be 'x'
+    }
+
+    It 'takes a name with wildcard characters as it is' {
+        $p = Join-Path $script:work "txt-$([System.Guid]::NewGuid().ToString('N'))/[a]/s[1].md"
+        Save-PSCxText -Path $p -Text 'x'
+        [System.IO.File]::ReadAllText($p) | Should-Be 'x'
     }
 }

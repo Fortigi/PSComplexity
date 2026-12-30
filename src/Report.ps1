@@ -250,16 +250,6 @@ function Get-PSCxSarifRule {
     )
 }
 
-function Get-PSCxSarifResult {
-    # One result per breached ceiling for one unit: none, one, or two.
-    #
-    # Declares what a caller RECEIVES -- individual results, streamed -- rather than an array of
-    # them, which is a single return value this never produces.
-    [OutputType([System.Collections.Specialized.OrderedDictionary])]
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)] $Unit,
-        [Parameter(Mandatory)] [int]$MaxCyclomatic,
 function Get-PSCxSarifUri {
     # A record's File as the URI SARIF asks for. As written, `x#1.ps1` would end at the `#` and a
     # literal `%41` would be read as another letter. A full path that starts with a drive letter gets
@@ -271,6 +261,16 @@ function Get-PSCxSarifUri {
     return $escaped -replace '^([A-Za-z])%3A/', 'file:///$1:/' -replace '^//', 'file://'
 }
 
+function Get-PSCxSarifResult {
+    # One result per breached ceiling for one unit: none, one, or two.
+    #
+    # Declares what a caller RECEIVES -- individual results, streamed -- rather than an array of
+    # them, which is a single return value this never produces.
+    [OutputType([System.Collections.Specialized.OrderedDictionary])]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] $Unit,
+        [Parameter(Mandatory)] [int]$MaxCyclomatic,
         [Parameter(Mandatory)] [int]$MaxCognitive
     )
     $breaches = @()
@@ -406,53 +406,51 @@ function Write-PSCxGateArtifact {
 }
 
 function Save-PSCxDocument {
-    # The only function here that touches a disk, so everything above stays testable without one.
+    # A JSON document -- a report, a SARIF log, a baseline -- written through Save-PSCxText.
     [OutputType([void])]
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)] $Document,
         [Parameter(Mandatory)] [string]$Path
     )
-    $parent = Split-Path -Parent $Path
-    # A report path pointing into a directory that does not exist yet is an ordinary thing to
-    # ask for -- reports/ on a fresh clone, or an artifacts directory a CI step has not made.
-    if ($parent) { [System.IO.Directory]::CreateDirectory($parent) | Out-Null }
     # Deep enough for SARIF, which is the deeper of the two formats by a long way: a result
     # reaches root > runs > run > results > result > locations > location > physicalLocation >
     # artifactLocation > uri, nine levels down. Our own report needs six.
     #
-    # ConvertTo-Json truncates past its depth SILENTLY, replacing the tail with the .NET type
-    # name -- so the file stays valid JSON and stops matching its schema, which is the shape of
-    # bug this module exists to find. Depth 6 shipped exactly that here: every SARIF location
-    # was the string "System.Collections.Specialized.OrderedDictionary".
-    # WarningAction, because PowerShell's own truncation warning is redundant beside the
-    # throw below and far less actionable -- it names a depth, not the file it ruined.
-    $json = $Document | ConvertTo-Json -Depth 12 -WarningAction SilentlyContinue
-    # Asserted rather than trusted, because raising the depth fixes today's document and the
-    # next nested field silently reintroduces it. A type name where a value belongs is never
-    # something this module means to write.
-    foreach ($marker in 'System.Collections.Specialized.OrderedDictionary', 'System.Object[]', 'System.Collections.Hashtable') {
-        if ($json.Contains($marker)) {
-            throw "Refusing to write $Path : ConvertTo-Json truncated the document and left '$marker' where a value belongs. Raise the depth in Save-PSCxDocument."
-        }
+    # ConvertTo-Json truncates past its depth SILENTLY, replacing the tail with its text -- so the
+    # file stays valid JSON and stops matching its schema, which is the shape of bug this module
+    # exists to find. Asserted rather than trusted, because the next nested field can pass any depth.
+    #
+    # Asked by serialising it again as deep as PowerShell goes, which gives the same text exactly
+    # when nothing was cut off. Not by looking for a .NET type name in the text: an acceptance's reason can hold one.
+    # WarningAction, because PowerShell's own warning names a depth and not the file, and 7.0 has none.
+    $depth = 12
+    $json = $Document | ConvertTo-Json -Depth $depth -WarningAction SilentlyContinue
+    if ($json -ne ($Document | ConvertTo-Json -Depth 100 -WarningAction SilentlyContinue)) {
+        throw "Refusing to write $Path : ConvertTo-Json truncated the document at $depth levels. Raise the depth in Save-PSCxDocument."
     }
-    # ErrorAction Stop because Set-Content fails non-terminatingly by default: an unwritable
-    # path would otherwise leave the run green and the artefact absent.
-    $json | Set-Content -LiteralPath $Path -Encoding utf8 -ErrorAction Stop
+    Save-PSCxText -Path $Path -Text ($json + [System.Environment]::NewLine)
 }
 
 function Save-PSCxText {
-    # A text artefact -- the Markdown summary (#167) -- written the way Save-PSCxDocument writes
-    # JSON: the parent made if missing, and a write that fails failing the run.
+    # The one function that writes a file: the folder made if missing, and a write that fails
+    # failing the run.
     [OutputType([void])]
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)] [AllowEmptyString()] [string]$Text,
         [Parameter(Mandatory)] [string]$Path
     )
-    $parent = Split-Path -Parent $Path
-    if ($parent) { [System.IO.Directory]::CreateDirectory($parent) | Out-Null }
-    Set-Content -LiteralPath $Path -Value $Text -NoNewline -Encoding utf8 -ErrorAction Stop
+    # Resolved by PowerShell, once, for the folder and the file alike. .NET resolves a relative path
+    # against the directory the PROCESS started in, which Set-Location does not move, and does not
+    # know a PowerShell drive -- so it would make the folder in one place and the write look in another.
+    $full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+    # A folder that does not exist yet is an ordinary thing to ask for -- reports/ on a fresh clone,
+    # or an artifacts directory a CI step has not made.
+    [System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($full)) | Out-Null
+    # ErrorAction Stop because Set-Content fails non-terminatingly by default: an unwritable
+    # path would otherwise leave the run green and the artefact absent.
+    Set-Content -LiteralPath $full -Value $Text -NoNewline -Encoding utf8 -ErrorAction Stop
 }
 
 function Read-PSCxDocument {
