@@ -8,11 +8,12 @@
 # ten of twelve breaches would be the partial number this project exists to distrust.
 
 function ConvertTo-PSCxMarkdownCell {
-    # Text that is safe inside a table cell: a pipe would end the cell, and a line break the row.
+    # Text that is safe inside a table cell: a pipe would end the cell, a line break the row, and
+    # `<script-body>` would be an HTML tag, which a page shows as nothing.
     [OutputType([string])]
     [CmdletBinding()]
     param([Parameter(Mandatory)] [AllowEmptyString()] [AllowNull()] $Text)
-    return ([string]$Text).Replace('|', '\|').Replace("`r", '').Replace("`n", ' ')
+    return ([string]$Text).Replace('&', '&amp;').Replace('<', '&lt;').Replace('|', '\|').Replace("`r", '').Replace("`n", ' ')
 }
 
 function Get-PSCxMarkdownTable {
@@ -51,11 +52,12 @@ function Get-PSCxHotspot {
 
 function Get-PSCxFileTotal {
     # Per file: how many units, the summed cognitive score, and the highest of each metric --
-    # ordered by the sum, so the file with the most to read comes first.
+    # ordered by the sum, so the file with the most to read comes first. Case-sensitive, because
+    # src/a.ps1 and src/A.ps1 are two files where the file system says so.
     [OutputType([pscustomobject])]
     [CmdletBinding()]
     param([Parameter(Mandatory)] [AllowEmptyCollection()] [object[]]$Unit)
-    $totals = foreach ($group in ($Unit | Group-Object File)) {
+    $totals = foreach ($group in ($Unit | Group-Object File -CaseSensitive)) {
         [pscustomobject]@{
             File          = $group.Name
             Units         = $group.Count

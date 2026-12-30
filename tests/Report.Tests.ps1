@@ -572,6 +572,16 @@ Describe 'the version a report claims it came from' {
     }
 }
 
+Describe 'the number of files in a report (#290)' {
+    It 'counts two names that differ only in case as two, and one name once' {
+        $units = foreach ($file in 'src/a.ps1', 'src/A.ps1', 'src/a.ps1') {
+            [pscustomobject]@{ File = $file; Unit = 'Get-A'; Line = 1; Cyclomatic = 1; Cognitive = 0 }
+        }
+        (Get-PSCxReportSummary -Unit $units).fileCount | Should-Be 2
+        (Get-PSCxReportSummary -Unit @()).fileCount | Should-Be 0
+    }
+}
+
 Describe 'writing a document' {
 
     It 'creates the directory a report is asked for' {

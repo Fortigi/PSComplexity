@@ -58,7 +58,9 @@ function Get-PSCxReportSummary {
     $cyc = @($Unit | ForEach-Object { $_.Cyclomatic })
     $cog = @($Unit | ForEach-Object { $_.Cognitive })
     return [ordered]@{
-        fileCount         = @($Unit | ForEach-Object { $_.File } | Sort-Object -Unique).Count
+        # Compared exactly: src/a.ps1 and src/A.ps1 are two files where the file system says so, and
+        # where it does not, a scan has given the file one name.
+        fileCount         = [System.Collections.Generic.HashSet[string]]::new([string[]]@($Unit | ForEach-Object { $_.File })).Count
         unitCount         = $Unit.Count
         # Cast, because Measure-Object returns a double and ConvertTo-Json then writes 9.0
         # where the schema and every reader expect 9. The averages stay real numbers.

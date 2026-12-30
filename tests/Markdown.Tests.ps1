@@ -44,6 +44,11 @@ Describe 'a table cell' {
         ConvertTo-PSCxMarkdownCell -Text $null | Should-Be ''
     }
 
+    It 'escapes what a page would read as a tag or an entity (#290)' {
+        ConvertTo-PSCxMarkdownCell -Text '<script-body>' | Should-Be '&lt;script-body>'
+        ConvertTo-PSCxMarkdownCell -Text 'a&lt;b' | Should-Be 'a&amp;lt;b'
+    }
+
     It 'makes a header, a separator and a row per entry' {
         $t = Get-PSCxMarkdownTable -Header 'A', 'B' -Row @(, @('x|y', 2))
         $t | Should-BeCollection @('| A | B |', '| --- | --- |', '| x\|y | 2 |')
@@ -74,6 +79,11 @@ Describe 'the per-file totals' {
         $t[1].MaxCognitive | Should-Be 4
         $t[1].MaxCyclomatic | Should-Be 3
         @(Get-PSCxFileTotal -Unit @()).Count | Should-Be 0
+    }
+
+    It 'keeps two files apart whose names differ only in case (#290)' {
+        $t = Get-PSCxFileTotal -Unit @((Unit 'src/a.ps1' -Cog 2), (Unit 'src/A.ps1' -Cog 5), (Unit 'src/a.ps1' -Cog 1))
+        "$($t | ForEach-Object { "$($_.File)=$($_.Units)/$($_.Cognitive)" })" | Should-BeString -CaseSensitive 'src/A.ps1=1/5 src/a.ps1=2/3'
     }
 
     It 'breaks a tie by file name' {
