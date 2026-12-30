@@ -1942,9 +1942,9 @@ Describe 'gating only the changed lines (#168)' {
 
     It 'still judges a baseline entry for an untouched unit in a changed file' {
         $bl = Join-Path $script:d168 "bl-$([System.Guid]::NewGuid().ToString('N')).json"
-        InD168 { Test-PSComplexity -Path . @script:d168Ceil -BaselineFile $bl -UpdateBaseline } | Should-BeTrue
-        InD168 { Test-PSComplexity -Path . @script:d168Ceil -ChangedDiff (LegacyDiff '@@ -2 +2 @@') -BaselineFile $bl } | Should-BeTrue
-        { InD168 { Test-PSComplexity -Path . @script:d168Ceil -ChangedDiff (LegacyDiff '@@ -2 +2 @@') -BaselineFile $bl -UpdateBaseline } } |
+        InD168 { Test-PSComplexity -Path legacy.ps1 @script:d168Ceil -BaselineFile $bl -UpdateBaseline } | Should-BeTrue
+        InD168 { Test-PSComplexity -Path legacy.ps1 @script:d168Ceil -ChangedDiff (LegacyDiff '@@ -2 +2 @@') -BaselineFile $bl } | Should-BeTrue
+        { InD168 { Test-PSComplexity -Path legacy.ps1 @script:d168Ceil -ChangedDiff (LegacyDiff '@@ -2 +2 @@') -BaselineFile $bl -UpdateBaseline } } |
             Should-Throw -ExceptionMessage '-UpdateBaseline cannot be combined*'
     }
 

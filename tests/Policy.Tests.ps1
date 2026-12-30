@@ -343,6 +343,12 @@ Describe 'Get-PSCxBaselineFault' {
             Should-BeLikeString '*renumbers when a duplicate*'
     }
 
+    It 'says what to do about it, for overloads and for functions (#292)' {
+        $fault = Entry -Name 'C.M#2' | Get-PSCxBaselineFault -PathComparison $script:PathCmp -Unit @(Unit -Name 'C.M#2') `
+            -Accept @() -MaxCyclomatic 15 -MaxCognitive 15
+        $fault | Should-BeLikeString '*# PSCx-Accept: <reason>*rename one*'
+    }
+
     It 'refuses an entry for a unit that is also accepted' {
         $acc = @(@{ File = 'src/A.ps1'; Unit = 'Invoke-Thing'; Reason = 'r' })
         (Entry | Get-PSCxBaselineFault -PathComparison $script:PathCmp -Unit @(Unit) -Accept $acc -MaxCyclomatic 15 -MaxCognitive 15) |
@@ -717,5 +723,21 @@ Describe 'acceptances written in the code (#165)' {
         $listed = [pscustomobject]@{ File = 'src/A.ps1'; Unit = 'INVOKE-THING'; Reason = 'other' }
         Get-PSCxInlineAcceptFault -Inline @($script:InlineA) -Stray @() -Listed @($listed) -PathComparison $script:PathCmp |
             Should-Be 'src/A.ps1 Invoke-Thing is accepted twice, in its code at line 4 and by -Accept or the config -- keep one argument'
+    }
+}
+
+Describe 'Get-PSCxBaselineIdentityFault (#292)' {
+    It 'names every unit with an ordinal at once, where it is, and no other' {
+        $units = @((Unit -Name 'C.M#1'), (Unit -Name 'Fine'), (Unit -File 'src/B.ps1' -Name 'Get-Twice#2'))
+        $fault = Get-PSCxBaselineIdentityFault -Unit $units
+        $fault | Should-BeLikeString 'src/A.ps1:1 C.M#1; src/B.ps1:1 Get-Twice#2 -- over a ceiling*'
+        $fault | Should-BeLikeString '*# PSCx-Accept: <reason>*rename one*'
+        $fault | Should-NotBeLikeString '*Fine*'
+    }
+
+    It 'names one unit too, and has nothing to say without one' {
+        Get-PSCxBaselineIdentityFault -Unit @(Unit -Name 'C.M#1') | Should-BeLikeString 'src/A.ps1:1 C.M#1 -- *'
+        Get-PSCxBaselineIdentityFault -Unit @(Unit) | Should-BeNull
+        Get-PSCxBaselineIdentityFault -Unit @() | Should-BeNull
     }
 }

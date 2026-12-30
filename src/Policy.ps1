@@ -293,6 +293,12 @@ function Get-PSCxUnacceptedUnit {
     }
 }
 
+# What to do about a unit whose name holds an ordinal, for the gate and the update alike. Both cases,
+# because the name does not say which one it is, and overloads cannot be renamed apart.
+$script:PSCxOrdinalAdvice = 'For overloads of a method, write "# PSCx-Accept: <reason>" directly above ' +
+'each one that is over a ceiling. For two functions of one name, rename one: the later definition ' +
+'shadows the earlier at run time anyway'
+
 function Test-PSCxStableIdentity {
     # Whether a unit name identifies the same unit across an edit elsewhere in the file.
     #
@@ -443,8 +449,7 @@ function Get-PSCxBaselineFault {
         if (-not (Test-PSCxStableIdentity -Unit $name)) {
             return ("$file $name is recorded, but the ordinal in that name renumbers when a " +
                 'duplicate definition is inserted above it, so this entry would start capping a ' +
-                'different function. Rename one of the duplicates -- the later definition ' +
-                'shadows the earlier at run time anyway')
+                "different one. $script:PSCxOrdinalAdvice")
         }
         $key = Get-PSCxPolicyKey -File $file -Unit $name
         if ($accepted.ContainsKey($key)) {
@@ -532,6 +537,23 @@ function Get-PSCxBaselineAddition {
         -MaxCognitive $MaxCognitive -PathComparison $PathComparison -FileCeiling $FileCeiling | Where-Object {
         -not $Map.ContainsKey((Get-PSCxPolicyKey -File ([string]$_.File) -Unit ([string]$_.Unit)))
     }
+}
+
+function Get-PSCxBaselineIdentityFault {
+    # Why these units cannot be recorded, as text: every one whose name holds an ordinal, because the
+    # gate refuses an entry for it. Nothing when there is none. All of them at once, or each would take
+    # another run to find.
+    [OutputType([string])]
+    [CmdletBinding()]
+    param(
+        # The units the update would record.
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [object[]]$Unit
+    )
+    $unstable = @($Unit | Where-Object { -not (Test-PSCxStableIdentity -Unit $_.Unit) })
+    if ($unstable.Count -eq 0) { return }
+    return ((($unstable | ForEach-Object { "$($_.File):$($_.Line) $($_.Unit)" }) -join '; ') +
+        ' -- over a ceiling, and a baseline cannot record a unit that shares its name with another in the same ' +
+        "file: the number in such a name changes when one is inserted above it. $script:PSCxOrdinalAdvice.")
 }
 
 function Get-PSCxBaselineUpdateFault {

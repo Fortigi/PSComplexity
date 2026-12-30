@@ -28,6 +28,7 @@
 - Two files whose names differ only in case are counted as two.
 - Measure-PSComplexity writes its report before it reports an error.
 - -CompareTo refuses a report with another schemaVersion.
+- -UpdateBaseline no longer writes a baseline that the gate then refuses.
 
 Full release notes: https://github.com/Fortigi/PSComplexity/releases/tag/v0.8.5'
         }

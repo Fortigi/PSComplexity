@@ -165,6 +165,16 @@ Describe 'Get-PSCxRuleBaseline' {
         (Get-PSCxRuleBaseline -Path $file -PathComparison Ordinal).Count | Should-Be 0
     }
 
+    It 'leaves out an entry the gate refuses for its name, and keeps the others (#292)' {
+        $repo = NewRepo
+        $file = Join-Path $repo 'baseline.json'
+        [ordered]@{
+            schemaVersion = Get-PSCxBaselineSchemaVersion; metricVersion = Get-PSCxMetricVersion; generatedAt = '2026-01-01T00:00:00Z'; directory = '.'
+            units = @('Big', 'C.M#1' | ForEach-Object { [ordered]@{ file = 'src/a.ps1'; unit = $_; cyclomatic = 8; cognitive = 17 } })
+        } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $file -Encoding utf8
+        @((Get-PSCxRuleBaseline -Path $file -PathComparison Ordinal).Values.unit) -join ',' | Should-Be 'Big'
+    }
+
     It 'is an empty map without a path' {
         $m = Get-PSCxRuleBaseline -Path '' -PathComparison Ordinal
         Should-BeTrue -Actual ($m -is [hashtable])

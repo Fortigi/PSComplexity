@@ -440,9 +440,13 @@ edited, and the entry then goes stale although the unit did not change.
 
 One identity is refused outright. Duplicate definitions in a single file are told apart by an
 ordinal -- `Get-Thing#1`, `Get-Thing#2` -- and an ordinal **renumbers when a duplicate is inserted
-above it**, so the entry would silently begin capping a different function. Rename one of the
-duplicates; in PowerShell the later definition shadows the earlier at run time anyway, so one of
-them is already dead code.
+above it**, so the entry would silently begin capping a different function. `-UpdateBaseline` refuses
+to write such an entry and names every unit it is about. What to do depends on what shares the name:
+
+- **Overloads of a method**, such as `Repo.Save#1`: write `# PSCx-Accept: <reason>` directly above each
+  one that is over a ceiling. That acceptance moves with the code.
+- **Two functions of one name**: rename one. In PowerShell the later definition shadows the earlier at
+  run time anyway, so one of them is already dead code.
 
 **A baseline recorded against a different `metricVersion` is refused rather than compared.** When
 the metric changes, old scores are not larger or smaller -- they are answers to a different
