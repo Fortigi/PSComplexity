@@ -293,9 +293,10 @@ function Get-PSCxUnacceptedUnit {
     }
 }
 
-# What to do about a unit whose name holds an ordinal, for the gate and the update alike. Both cases,
-# because the name does not say which one it is, and overloads cannot be renamed apart.
-$script:PSCxOrdinalAdvice = 'For overloads of a method, write "# PSCx-Accept: <reason>" directly above ' +
+# Why a baseline cannot hold a unit whose name has an ordinal, and what to do about it, for the gate and
+# the update alike. Both cases, because the name does not say which one it is, and overloads cannot be renamed apart.
+$script:PSCxOrdinalAdvice = 'The ordinal in such a name renumbers when a duplicate definition is ' +
+'inserted above it, so an entry would start capping a different unit. For overloads of a method, write "# PSCx-Accept: <reason>" directly above ' +
 'each one that is over a ceiling. For two functions of one name, rename one: the later definition ' +
 'shadows the earlier at run time anyway'
 
@@ -447,9 +448,7 @@ function Get-PSCxBaselineFault {
             return "a baseline entry needs both file and unit, got file='$file' unit='$name'"
         }
         if (-not (Test-PSCxStableIdentity -Unit $name)) {
-            return ("$file $name is recorded, but the ordinal in that name renumbers when a " +
-                'duplicate definition is inserted above it, so this entry would start capping a ' +
-                "different one. $script:PSCxOrdinalAdvice")
+            return "$file $name is recorded, but it shares its name with another unit in the file. $script:PSCxOrdinalAdvice"
         }
         $key = Get-PSCxPolicyKey -File $file -Unit $name
         if ($accepted.ContainsKey($key)) {
@@ -552,8 +551,8 @@ function Get-PSCxBaselineIdentityFault {
     $unstable = @($Unit | Where-Object { -not (Test-PSCxStableIdentity -Unit $_.Unit) })
     if ($unstable.Count -eq 0) { return }
     return ((($unstable | ForEach-Object { "$($_.File):$($_.Line) $($_.Unit)" }) -join '; ') +
-        ' -- over a ceiling, and a baseline cannot record a unit that shares its name with another in the same ' +
-        "file: the number in such a name changes when one is inserted above it. $script:PSCxOrdinalAdvice.")
+        ' -- over a ceiling, and a baseline cannot record a unit that shares its name with another in the same file. ' +
+        "$script:PSCxOrdinalAdvice.")
 }
 
 function Get-PSCxBaselineUpdateFault {

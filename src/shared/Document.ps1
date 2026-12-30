@@ -59,7 +59,12 @@ function Get-SharedSarifUri {
     # its scheme, or `C:` would be read as one; so does a share, whose server is the URI's host.
     [OutputType([string])]
     [CmdletBinding()]
-    param([Parameter(Mandatory)] [string]$File)
+    param(
+        [Parameter(Mandatory)] [string]$File,
+        # Whether a letter and a colon are a drive on this system. Elsewhere `c:` is an ordinary folder.
+        [bool]$HasDrive = $IsWindows
+    )
     $escaped = ($File -split '/' | ForEach-Object { [System.Uri]::EscapeDataString($_) }) -join '/'
-    return $escaped -replace '^([A-Za-z])%3A/', 'file:///$1:/' -replace '^//', 'file://'
+    if ($HasDrive) { $escaped = $escaped -replace '^([A-Za-z])%3A/', 'file:///$1:/' }
+    return $escaped -replace '^//', 'file://'
 }

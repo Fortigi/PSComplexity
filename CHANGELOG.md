@@ -33,7 +33,7 @@ Actions, one file that did not parse meant that there was no report at all. The 
 **`-UpdateBaseline` no longer writes a baseline that the gate then refuses.** That happened when overloads of a
 method, or two functions of one name in a file, were over a ceiling. The update now stops, names all of them
 and says what to do: accept each overload in the code, or rename one of the functions. The editor rule
-ignores such an entry too, as the gate does.
+no longer lets such an entry excuse a unit; the gate refuses the file.
 
 ## [0.8.4] - 2026-12-30
 

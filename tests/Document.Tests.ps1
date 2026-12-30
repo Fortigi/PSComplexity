@@ -135,11 +135,17 @@ Describe 'a file name as a URI' {
     It 'writes <File> as the uri <Uri>' -ForEach @(
         @{ File = 'src/plain-1.0_a.ps1'; Uri = 'src/plain-1.0_a.ps1' }
         @{ File = '/tmp/a b.ps1'; Uri = '/tmp/a%20b.ps1' }
-        @{ File = 'C:/a b/x.ps1'; Uri = 'file:///C:/a%20b/x.ps1' }
         @{ File = '//server/share/x.ps1'; Uri = 'file://server/share/x.ps1' }
         @{ File = 'src/c:/x.ps1'; Uri = 'src/c%3A/x.ps1' }
         @{ File = 'src//x.ps1'; Uri = 'src//x.ps1' }
     ) {
         Get-SharedSarifUri -File $File | Should-Be $Uri
+    }
+
+    It 'takes a letter and a colon for a drive only where there are drives' {
+        Get-SharedSarifUri -File 'C:/a b/x.ps1' -HasDrive $true | Should-Be 'file:///C:/a%20b/x.ps1'
+        # On Linux that is a folder with an unusual name, in a path that is not a full one.
+        Get-SharedSarifUri -File 'C:/a b/x.ps1' -HasDrive $false | Should-Be 'C%3A/a%20b/x.ps1'
+        Get-SharedSarifUri -File 'C:/x.ps1' | Should-Be ($IsWindows ? 'file:///C:/x.ps1' : 'C%3A/x.ps1')
     }
 }
