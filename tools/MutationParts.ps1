@@ -16,6 +16,7 @@
 $script:PSCxScanAndGateFile = @(
     'src/AnalyzerRule.ps1'
     'src/BaselineFile.ps1'
+    'src/Change.ps1'
     'src/Measure-PSComplexity.ps1'
     'src/Scan.ps1'
 )

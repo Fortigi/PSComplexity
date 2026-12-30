@@ -200,6 +200,9 @@ src/Path.ps1                   what a file is called, whoever wrote its name: th
                                nothing; read a path anywhere else and #231 is back.
 src/Diff.ps1                   changed lines from a unified diff (#168): the `+++` and `@@` headers,
                                and which unit owns each changed line. Pure: text and a span table.
+src/Change.ps1                 which files a run is about: what -ChangedFile or -ChangedDiff names, less
+                               what the config excludes, and the changes the run should have read
+                               and did not. Asked by the scan, and never scans.
 src/Policy.ps1                 which units are excused from the ceilings, and on what terms:
                                acceptances, baselines, and the ONE unit-identity key both use.
                                Pure.
