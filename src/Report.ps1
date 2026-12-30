@@ -11,6 +11,14 @@
 
 $script:PSCxSchemaVersion = 1
 
+function Get-PSCxReportSchemaVersion {
+    # A reader for the constant above, so no other file reaches into this one's module state.
+    [OutputType([int])]
+    [CmdletBinding()]
+    param()
+    return $script:PSCxSchemaVersion
+}
+
 function Get-PSCxModuleVersion {
     # What goes in the report's producedBy: the manifest beside src/, which is always the version
     # of THIS copy of the code -- imported, installed or dot-sourced alike.

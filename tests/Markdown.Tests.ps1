@@ -93,16 +93,21 @@ Describe 'the per-file totals' {
 
 Describe 'comparing with a previous report' {
     It 'refuses a document that is not a report, and one from another metric version' {
-        Get-PSCxCompareFault -Document $null -MetricVersion 3 | Should-BeLikeString '*not a PSComplexity JSON report*'
-        Get-PSCxCompareFault -Document ([pscustomobject]@{ generatedFrom = 'Other'; units = @() }) -MetricVersion 3 | Should-BeLikeString '*not a PSComplexity*'
-        Get-PSCxCompareFault -Document ([pscustomobject]@{ generatedFrom = 'PSComplexity'; metricVersion = 3 }) -MetricVersion 3 | Should-BeLikeString '*not a PSComplexity*'
-        Get-PSCxCompareFault -Document ([pscustomobject]@{ generatedFrom = 'PSComplexity'; metricVersion = 2; units = @() }) -MetricVersion 3 |
+        Get-PSCxCompareFault -Document $null -MetricVersion 3 -SchemaVersion 1 | Should-BeLikeString '*not a PSComplexity JSON report*'
+        Get-PSCxCompareFault -Document ([pscustomobject]@{ generatedFrom = 'Other'; units = @() }) -MetricVersion 3 -SchemaVersion 1 | Should-BeLikeString '*not a PSComplexity*'
+        Get-PSCxCompareFault -Document ([pscustomobject]@{ generatedFrom = 'PSComplexity'; schemaVersion = 1; metricVersion = 3 }) -MetricVersion 3 -SchemaVersion 1 | Should-BeLikeString '*not a PSComplexity*'
+        Get-PSCxCompareFault -Document ([pscustomobject]@{ generatedFrom = 'PSComplexity'; schemaVersion = 1; metricVersion = 2; units = @() }) -MetricVersion 3 -SchemaVersion 1 |
             Should-Be 'it was measured with metric version 2 and this run with 3, so its numbers are not comparable'
-        Get-PSCxCompareFault -Document ([pscustomobject]@{ generatedFrom = 'PSComplexity'; metricVersion = 3; units = @() }) -MetricVersion 3 | Should-BeNull
+        Get-PSCxCompareFault -Document ([pscustomobject]@{ generatedFrom = 'PSComplexity'; schemaVersion = 1; metricVersion = 3; units = @() }) -MetricVersion 3 -SchemaVersion 1 | Should-BeNull
+        # Older, newer and missing (#294).
+        foreach ($version in 0, 2, $null) {
+            Get-PSCxCompareFault -Document ([pscustomobject]@{ generatedFrom = 'PSComplexity'; schemaVersion = $version; metricVersion = 3; units = @() }) -MetricVersion 3 -SchemaVersion 1 |
+                Should-Be "it is schemaVersion $version and this PSComplexity reads 1"
+        }
         # Also with one changed file, or none that was PowerShell (#235).
         foreach ($case in @('null', $false), @('["src/a.ps1"]', $true), @('[]', $true)) {
-            $document = '{"generatedFrom":"PSComplexity","metricVersion":3,"units":[],"scope":{"changedFile":' + $case[0] + '}}' | ConvertFrom-Json
-            $fault = Get-PSCxCompareFault -Document $document -MetricVersion 3
+            $document = '{"generatedFrom":"PSComplexity","schemaVersion":1,"metricVersion":3,"units":[],"scope":{"changedFile":' + $case[0] + '}}' | ConvertFrom-Json
+            $fault = Get-PSCxCompareFault -Document $document -MetricVersion 3 -SchemaVersion 1
             "$fault".StartsWith('it measured only changed files') | Should-Be $case[1]
         }
     }
@@ -239,9 +244,9 @@ Describe 'the whole summary' {
 Describe 'the previous report a run compares with' {
     BeforeAll {
         $script:base = Join-Path $script:work 'base.json'
-        Set-Content -LiteralPath $script:base -Value '{"generatedFrom":"PSComplexity","metricVersion":3,"units":[]}' -Encoding utf8
+        Set-Content -LiteralPath $script:base -Value '{"generatedFrom":"PSComplexity","schemaVersion":1,"metricVersion":3,"units":[]}' -Encoding utf8
         $script:old = Join-Path $script:work 'old.json'
-        Set-Content -LiteralPath $script:old -Value '{"generatedFrom":"PSComplexity","metricVersion":1,"units":[]}' -Encoding utf8
+        Set-Content -LiteralPath $script:old -Value '{"generatedFrom":"PSComplexity","schemaVersion":1,"metricVersion":1,"units":[]}' -Encoding utf8
     }
 
     It 'is nothing without -CompareTo' {
@@ -253,12 +258,19 @@ Describe 'the previous report a run compares with' {
         (Read-PSCxCompareBase -Bound @{ MarkdownPath = 'x.md'; CompareTo = $script:base } -MetricVersion 3).metricVersion | Should-Be 3
     }
 
+    It 'is refused when it has another schemaVersion (#294)' {
+        $other = Join-Path $script:work 'schema99.json'
+        Set-Content -LiteralPath $other -Value '{"generatedFrom":"PSComplexity","schemaVersion":99,"metricVersion":3,"units":[]}' -Encoding utf8
+        { Read-PSCxCompareBase -Bound @{ MarkdownPath = 'x.md'; CompareTo = $other } -MetricVersion 3 } |
+            Should-Throw -ExceptionMessage '*schemaVersion 99 and this PSComplexity reads 1*'
+    }
+
     It 'names its files as this run does, from a directory below the one it was written in (#231)' {
         $repo = Join-Path $script:work 'cmp'
         New-Item -ItemType Directory -Path (Join-Path $repo '.git'), (Join-Path $repo 'src') -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $repo 'src/A.ps1') -Value '1'
         $report = Join-Path $script:work 'cmp.json'
-        Set-Content -LiteralPath $report -Value '{"generatedFrom":"PSComplexity","metricVersion":3,"units":[{"file":"src/A.ps1","unit":"Get-A"}]}' -Encoding utf8
+        Set-Content -LiteralPath $report -Value '{"generatedFrom":"PSComplexity","schemaVersion":1,"metricVersion":3,"units":[{"file":"src/A.ps1","unit":"Get-A"}]}' -Encoding utf8
         $bound = @{ MarkdownPath = 'x.md'; CompareTo = $report }
         foreach ($case in @('.', 'src/A.ps1'), @('src', 'A.ps1')) {
             Push-Location (Join-Path $repo $case[0])

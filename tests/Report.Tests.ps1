@@ -572,6 +572,18 @@ Describe 'the version a report claims it came from' {
     }
 }
 
+Describe 'the schema version a reader compares with (#294)' {
+    It 'is the one a report carries' {
+        $scan = [pscustomobject]@{
+            Units = @(); Skipped = @(); Unmatched = @(); MetricVersion = 3
+            Scope = [pscustomobject]@{ Path = @('.'); Recurse = $true; Root = '/r'; ChangedFile = $null; ChangedLines = $null; Exclude = @(); Excluded = @() }
+        }
+        $document = Get-PSCxReportDocument -Scan $scan -ModuleVersion '1' -GeneratedAt ([datetime]'2026-01-01Z')
+        Get-PSCxReportSchemaVersion | Should-Be 1
+        $document.schemaVersion | Should-Be 1
+    }
+}
+
 Describe 'the number of files in a report (#290)' {
     It 'counts two names that differ only in case as two, and one name once' {
         $units = foreach ($file in 'src/a.ps1', 'src/A.ps1', 'src/a.ps1') {

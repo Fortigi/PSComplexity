@@ -78,10 +78,15 @@ function Get-PSCxCompareFault {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)] [AllowNull()] $Document,
-        [Parameter(Mandatory)] [int]$MetricVersion
+        [Parameter(Mandatory)] [int]$MetricVersion,
+        [Parameter(Mandatory)] [int]$SchemaVersion
     )
     if ($Document.generatedFrom -ne 'PSComplexity' -or $null -eq $Document.units) {
         return 'it is not a PSComplexity JSON report -- write one with -ReportPath'
+    }
+    # -ne, because a report from a NEWER PSComplexity cannot be read either.
+    if ([int]$Document.schemaVersion -ne $SchemaVersion) {
+        return "it is schemaVersion $($Document.schemaVersion) and this PSComplexity reads $SchemaVersion"
     }
     if ([int]$Document.metricVersion -ne $MetricVersion) {
         return "it was measured with metric version $($Document.metricVersion) and this run with $MetricVersion, so its numbers are not comparable"
@@ -253,7 +258,7 @@ function Read-PSCxCompareBase {
     $path = [string]$Bound['CompareTo']
     if (-not $path) { return $null }
     $document = Read-PSCxDocument -Path $path
-    $fault = Get-PSCxCompareFault -Document $document -MetricVersion $MetricVersion
+    $fault = Get-PSCxCompareFault -Document $document -MetricVersion $MetricVersion -SchemaVersion (Get-PSCxReportSchemaVersion)
     if ($fault) { throw "Cannot compare with $path : $fault." }
     # The report names files from the directory its run was in, so look here and then up. Unlike a
     # baseline it can come from anywhere, so where it is kept says nothing.
