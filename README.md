@@ -922,6 +922,11 @@ resembles, and the choice is stated here rather than left to be discovered from 
 `foreach` and `where` are recognised as **aliases** of the two cmdlets. The keyword forms
 parse to different AST nodes entirely, so there is no ambiguity.
 
+**Not recognised yet:** the cmdlets with their module name in front, as in
+`Microsoft.PowerShell.Core\ForEach-Object`. Such a call scores nothing itself. Counting it changes
+scores, so it waits for the next metric version
+([#293](https://github.com/Fortigi/PSComplexity/issues/293)).
+
 If you need the specification's numbers exactly and nothing more, pin `0.2.0`; every score
 here is greater than or equal to the one it produced.
 
