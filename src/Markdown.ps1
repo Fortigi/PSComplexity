@@ -9,11 +9,12 @@
 
 function ConvertTo-PSCxMarkdownCell {
     # Text that is safe inside a table cell: a pipe would end the cell, a line break the row, and
-    # `<script-body>` would be an HTML tag, which a page shows as nothing.
+    # `<script-body>` would be an HTML tag, which a page shows as nothing. The backslash first, or one
+    # in front of a pipe would undo the pipe's own.
     [OutputType([string])]
     [CmdletBinding()]
     param([Parameter(Mandatory)] [AllowEmptyString()] [AllowNull()] $Text)
-    return ([string]$Text).Replace('&', '&amp;').Replace('<', '&lt;').Replace('|', '\|').Replace("`r", '').Replace("`n", ' ')
+    return ([string]$Text).Replace('\', '\\').Replace('&', '&amp;').Replace('<', '&lt;').Replace('|', '\|').Replace("`r", '').Replace("`n", ' ')
 }
 
 function Get-PSCxMarkdownTable {

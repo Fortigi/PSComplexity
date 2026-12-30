@@ -1045,3 +1045,16 @@ Describe 'acceptances a file declares in its code (#165)' {
         ($scan.InlineStray -is [array]) | Should-BeTrue
     }
 }
+
+Describe 'Write-PSCxScanError' {
+    It 'names every skipped file and every path that is not there' {
+        $scan = [pscustomobject]@{
+            Skipped   = @([pscustomobject]@{ File = 'a.ps1'; Reason = 'broken' }, [pscustomobject]@{ File = 'b.ps1'; Reason = 'unread' })
+            Unmatched = @([pscustomobject]@{ Path = 'gone'; Exists = $false; Reason = 'no such path' })
+        }
+        Write-PSCxScanError -Scan $scan -ErrorVariable said -ErrorAction SilentlyContinue
+        # Distinct, because -ErrorVariable also collects what a function called from this one wrote.
+        $text = @($said | ForEach-Object { "$_" } | Select-Object -Unique)
+        $text -join '|' | Should-Be "Skipped 'a.ps1' -- broken|Skipped 'b.ps1' -- unread|Measured nothing under 'gone' -- no such path"
+    }
+}

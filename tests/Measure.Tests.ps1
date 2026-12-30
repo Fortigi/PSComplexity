@@ -1276,6 +1276,29 @@ Describe 'a run where errors stop the script, as GitHub Actions sets it (#291)' 
         }
         finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
     }
+
+    It 'still gives the units and the skipped file when the report cannot be written, with <Preference>' -ForEach @(
+        @{ Preference = 'Stop'; Shown = 1 }
+        @{ Preference = 'Continue'; Shown = 1 }
+        @{ Preference = 'Ignore'; Shown = 0 }
+    ) {
+        $dir = Join-Path ([System.IO.Path]::GetTempPath()) "cxunw-$([System.Guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        try {
+            Set-Content -LiteralPath (Join-Path $dir 'bad.ps1') -Value 'function Oops { param(' -Encoding utf8
+            Set-Content -LiteralPath (Join-Path $dir 'good.ps1') -Value 'function Get-Good { 1 }' -Encoding utf8
+            $seen = [System.Collections.Generic.List[object]]::new()
+            $failure = ''
+            # The report's path is a folder, so writing it fails.
+            try { Measure-PSComplexity -Path $dir -ReportPath $dir -ErrorAction $Preference 2>&1 | ForEach-Object { $seen.Add($_) } }
+            catch { $failure = "$_" }
+            $failure | Should-NotBeLikeString '*parse error*'
+            $failure | Should-BeLikeString "*$(Split-Path -Leaf $dir)*"
+            @($seen | Where-Object { "$($_.Unit)" -eq 'Get-Good' }).Count | Should-Be 1
+            @($seen | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] -and "$_" -like '*parse error*' }).Count | Should-Be $Shown
+        }
+        finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
+    }
 }
 
 Describe 'a baseline is a ratchet, not a suppression list' {
@@ -1942,9 +1965,9 @@ Describe 'gating only the changed lines (#168)' {
 
     It 'still judges a baseline entry for an untouched unit in a changed file' {
         $bl = Join-Path $script:d168 "bl-$([System.Guid]::NewGuid().ToString('N')).json"
-        InD168 { Test-PSComplexity -Path . @script:d168Ceil -BaselineFile $bl -UpdateBaseline } | Should-BeTrue
-        InD168 { Test-PSComplexity -Path . @script:d168Ceil -ChangedDiff (LegacyDiff '@@ -2 +2 @@') -BaselineFile $bl } | Should-BeTrue
-        { InD168 { Test-PSComplexity -Path . @script:d168Ceil -ChangedDiff (LegacyDiff '@@ -2 +2 @@') -BaselineFile $bl -UpdateBaseline } } |
+        InD168 { Test-PSComplexity -Path legacy.ps1 @script:d168Ceil -BaselineFile $bl -UpdateBaseline } | Should-BeTrue
+        InD168 { Test-PSComplexity -Path legacy.ps1 @script:d168Ceil -ChangedDiff (LegacyDiff '@@ -2 +2 @@') -BaselineFile $bl } | Should-BeTrue
+        { InD168 { Test-PSComplexity -Path legacy.ps1 @script:d168Ceil -ChangedDiff (LegacyDiff '@@ -2 +2 @@') -BaselineFile $bl -UpdateBaseline } } |
             Should-Throw -ExceptionMessage '-UpdateBaseline cannot be combined*'
     }
 

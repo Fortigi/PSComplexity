@@ -315,7 +315,13 @@ function Write-PSCxBaselineFile {
     # Across a metric version change too: the old numbers mean nothing there, but the file would still
     # lose the units nobody measured.
     $loss = Get-PSCxBaselineLossFault -Entry @($existing.units) -Unit $Unit -Excluded $Excluded -Base $base -Start $start -Root $root -PathComparison $PathComparison
-    if ($loss) { throw "Refusing to update $Path : $loss" }
+    # On every way to write one, a first baseline included, and before anything that advises -AllowNew:
+    # the gate would refuse the file this wrote.
+    $unnamed = Get-PSCxBaselineIdentityFault -Unit @(Get-PSCxUnacceptedUnit -Unit $Unit -Accept $Accept `
+            -MaxCyclomatic $MaxCyclomatic -MaxCognitive $MaxCognitive -PathComparison $PathComparison -FileCeiling $FileCeiling)
+    # Both at once, so the second does not take another run to find.
+    $refused = [string[]]@($loss, $unnamed) -ne ''
+    if ($refused) { throw "Refusing to update $Path : $($refused -join ' Also: ')" }
     if ($comparable) {
         $map = Get-PSCxBaselineMap -Entry @($existing.units) -PathComparison $PathComparison
         $added = @(Get-PSCxBaselineAddition -Unit $Unit -Accept $Accept -MaxCyclomatic $MaxCyclomatic `

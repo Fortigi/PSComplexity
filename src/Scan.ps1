@@ -258,6 +258,30 @@ function Write-PSCxUnmatchedPath {
     }
 }
 
+function Write-PSCxSkippedFile {
+    # Render one file that was not measured to the error stream. Its own function because the
+    # streaming route has one file at a time and the other route a whole scan.
+    [OutputType([void])]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [string]$File,
+        [Parameter(Mandatory)] [string]$Reason
+    )
+    Write-Error "Skipped '$File' -- $Reason"
+}
+
+function Write-PSCxScanError {
+    # Everything a finished scan could not measure, to the error stream: the files it skipped and the
+    # paths that produced none.
+    [OutputType([void])]
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] $Scan)
+    foreach ($skip in $Scan.Skipped) {
+        Write-PSCxSkippedFile -File $skip.File -Reason $skip.Reason
+    }
+    Write-PSCxUnmatchedPath -Unmatched $Scan.Unmatched
+}
+
 function Get-PSCxUnitRecord {
     # Shape one output record. The only place the published shape is decided.
     #

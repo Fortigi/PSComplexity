@@ -230,6 +230,47 @@ Describe 'Write-PSCxBaselineFile' {
     }
 }
 
+Describe 'a baseline with a unit the gate cannot use (#292)' {
+    It 'is not written <Case>' -ForEach @(
+        @{ Case = 'as a first baseline'; Existing = $null }
+        @{ Case = 'with -AllowNew'; Existing = 'Fine'; New = $true }
+        @{ Case = 'without -AllowNew, which would not help'; Existing = 'Fine' }
+        @{ Case = 'across a metric version change'; Existing = 'Fine'; Metric = 99 }
+        @{ Case = 'over one that holds such an entry'; Existing = 'C.M#1' }
+    ) {
+        $path = $Existing ? (Baseline -Units @(Entry -Name $Existing) -Metric ($_['Metric'] ?? 1)) : (NewPath)
+        $before = $Existing ? (Get-Content -LiteralPath $path -Raw) : ''
+        # Only the first overload is over the ceiling: one is enough.
+        $units = @((Unit -Name 'C.M#1'), (Unit -Name 'C.M#2' -Cyc 1 -Cog 1), (Unit -Name 'Fine'))
+        { Write-PSCxBaselineFile -PathComparison $script:PathCmp -Path $path -Unit $units -Accept @() `
+                -MaxCyclomatic 15 -MaxCognitive 15 -MetricVersion 1 -AllowNew:([bool]$_['New']) } |
+            Should-Throw -ExceptionMessage 'Refusing to update * : src/A.ps1:1 C.M#1 -- over a ceiling*PSCx-Accept*'
+        $after = (Test-Path -LiteralPath $path) ? (Get-Content -LiteralPath $path -Raw) : ''
+        $after | Should-Be $before
+    }
+
+    It 'is written once the overload is accepted or within its ceilings, also one from a per-path override' {
+        $write = {
+            param($Accept, $FileCeiling)
+            $path = NewPath
+            Write-PSCxBaselineFile -PathComparison $script:PathCmp -Path $path -Unit @((Unit -Name 'C.M#1'), (Unit -File 'src/B.ps1' -Name 'Fine')) `
+                -Accept $Accept -MaxCyclomatic 15 -MaxCognitive 15 -MetricVersion 1 -FileCeiling $FileCeiling
+            return @((Get-Content -LiteralPath $path -Raw | ConvertFrom-Json).units.unit) -join ','
+        }
+        & $write @(@{ File = 'src/A.ps1'; Unit = 'C.M#1'; Reason = 'r' }) @{} | Should-Be 'Fine'
+        & $write @() @{ 'src/A.ps1' = [pscustomobject]@{ Cyclomatic = 50; Cognitive = 50 } } | Should-Be 'Fine'
+    }
+
+    It 'says so together with entries the update would lose' {
+        $file = Join-Path $script:blWork "kept-$([System.Guid]::NewGuid().ToString('N')).ps1"
+        Set-Content -LiteralPath $file -Value '1'
+        $path = Baseline -Units @(Entry -File $file)
+        { Write-PSCxBaselineFile -PathComparison $script:PathCmp -Path $path -Unit @(Unit -Name 'C.M#1') -Accept @() `
+                -MaxCyclomatic 15 -MaxCognitive 15 -MetricVersion 1 } |
+            Should-Throw -ExceptionMessage 'Refusing to update * : this run did not read * delete its entries first. Also: src/A.ps1:1 C.M#1 -- *'
+    }
+}
+
 Describe 'a baseline used from another directory, or spelt another way (#231)' {
     BeforeAll {
         $script:blRepo = [System.IO.Path]::GetFullPath((Join-Path $script:blWork 'repo'))

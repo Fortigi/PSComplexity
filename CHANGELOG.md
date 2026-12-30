@@ -20,6 +20,7 @@ was taken for a sign that the report had been cut off, and the report was refuse
 could look for another file. Findings already on record keep their identity.
 
 **The Markdown summary shows `<script-body>`.** GitHub read that name as an HTML tag and showed an empty cell.
+A backslash in front of a `|` no longer splits a cell either.
 
 **Two files whose names differ only in case are counted as two.** The summary added their totals together, and
 `fileCount` in the report counted them as one.
@@ -28,6 +29,11 @@ could look for another file. Findings already on record keep their identity.
 Actions, one file that did not parse meant that there was no report at all. The command still stops.
 
 **`-CompareTo` refuses a report with another `schemaVersion`.** It was read as if it had this version's format.
+
+**`-UpdateBaseline` no longer writes a baseline that the gate then refuses.** That happened when overloads of a
+method, or two functions of one name in a file, were over a ceiling. The update now stops, names all of them
+and says what to do: accept each overload in the code, or rename one of the functions. The editor rule
+ignores such an entry too, as the gate does.
 
 ## [0.8.4] - 2026-12-30
 

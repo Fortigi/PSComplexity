@@ -19,6 +19,11 @@ re-read by whoever edits the file; a baseline is committed once and reviewed rar
 entry with an ordinal in it is **refused** rather than approximated. A line number is no better
 and worse in the ordinary case, where it churns on every edit above the unit.
 
+`-UpdateBaseline` refuses to write such an entry too (#292). It used to record it, and the next gate
+run then refused the file. Leaving the unit out with a warning was the other choice; it would write a
+baseline that the gate still fails on, with the reason in a warning CI logs lose. The message holds the advice
+for overloads as well as for functions, because the unit's name does not say which of the two it is.
+
 A function's **scope modifier is not identity** (#158): `function global:Get-Fact` is the unit
 `Get-Fact`, so adding the modifier cannot orphan a baseline entry. It was dropped in 0.6.0 because
 that release's metric version change already forces every baseline to be regenerated -- a key

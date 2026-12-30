@@ -74,7 +74,7 @@ function Get-PSCxRuleBaseline {
     # The config's baseline as a lookup, or an empty one: no baseline, a file not there yet, or one
     # recorded by another metric version, whose numbers mean something else. The entries are not
     # checked against a run -- the editor has not seen one -- so a stale entry stays the gate's to
-    # refuse.
+    # refuse. An entry the gate refuses for its name excuses nothing here.
     [OutputType([hashtable])]
     [CmdletBinding()]
     param(
@@ -89,7 +89,8 @@ function Get-PSCxRuleBaseline {
     $place = Get-PSCxBaselinePlace -Document $document -Path $Path -PathComparison $PathComparison
     if ($place.Fault) { return @{} }
     [void](Resolve-PSCxBaselineEntry -Document $document -Place $place -PathComparison $PathComparison)
-    return Get-PSCxBaselineMap -Entry @($document.units) -PathComparison $PathComparison
+    $usable = @($document.units | Where-Object { Test-PSCxStableIdentity -Unit ([string]$_.unit) })
+    return Get-PSCxBaselineMap -Entry $usable -PathComparison $PathComparison
 }
 
 function Get-PSCxRuleExtent {

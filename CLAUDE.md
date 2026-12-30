@@ -91,7 +91,7 @@ More: [metric and measuring](docs/decisions/metric-and-measuring.md).
 - `File` is relative to the working directory with forward slashes. A record is named by the path the
   caller took, a change is matched by the real path behind links; keep the two apart. How a
   path is written is decided only in `src/Path.ps1`.
-- Duplicate names get an ordinal (`#1`, `#2`) that is not stable, so a baseline entry with one is refused.
+- Duplicate names get an ordinal (`#1`, `#2`) that is not stable, so a baseline entry with one is refused, and an update does not write one.
   Never use a line number instead. A scope modifier (`global:`) is not part of the name, and recursion
   compares names the same way.
 - `-ChangedFile` and `-ChangedDiff` take the caller's list or diff. There is no `-ChangedSince <ref>`, and
