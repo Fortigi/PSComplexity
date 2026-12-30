@@ -313,15 +313,6 @@ function Get-PSCxTestRunError {
         })
 }
 
-function Test-PSCxChildStarted {
-    # Whether a compatibility leg's child process got as far as running our code, by the line it prints
-    # first. Without that line the host crashed, and nothing is known about this module.
-    [OutputType([bool])]
-    [CmdletBinding()]
-    param([Parameter(Mandatory)] [AllowEmptyCollection()] [AllowNull()] [AllowEmptyString()] [object[]]$Output)
-    return @($Output | Where-Object { [string]$_ -match '^STARTED ' }).Count -gt 0
-}
-
 function Get-PSCxPesterLegFault {
     # Why one leg of the Pester compatibility gate failed, or $null when it passed. The exit codes are
     # the child's own, and only one of the causes is about this module.
@@ -330,12 +321,13 @@ function Get-PSCxPesterLegFault {
     param(
         [Parameter(Mandatory)] [string]$Version,
         [Parameter(Mandatory)] [int]$ExitCode,
-        [Parameter(Mandatory)] [AllowEmptyCollection()] [AllowNull()] [AllowEmptyString()] [object[]]$Output
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [AllowNull()] [AllowEmptyString()] [object[]]$Output,
+        # The child runs on the PowerShell that runs the gate.
+        [string]$HostVersion = $PSVersionTable.PSVersion
     )
     if ($ExitCode -eq 0) { return $null }
-    if (-not (Test-PSCxChildStarted -Output $Output)) {
-        return "Pester ${Version}: PowerShell ended with exit code $ExitCode before it ran a line, so nothing was proven. Not a module failure."
-    }
+    $start = Get-GateHostStartFault -Version $HostVersion -ExitCode $ExitCode -Output $Output
+    if ($start) { return "Pester ${Version}: $start" }
     switch ($ExitCode) {
         2 { return "Pester ${Version}: unusable on this PowerShell; the gate could not run." }
         3 { return "Pester ${Version}: not installed; the gate could not run." }

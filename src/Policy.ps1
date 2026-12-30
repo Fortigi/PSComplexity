@@ -448,7 +448,7 @@ function Get-PSCxBaselineFault {
             return "a baseline entry needs both file and unit, got file='$file' unit='$name'"
         }
         if (-not (Test-PSCxStableIdentity -Unit $name)) {
-            return "$file $name is recorded, but it shares its name with another unit in the file. $script:PSCxOrdinalAdvice"
+            return "$file $name is recorded, but the number in its name says that it shared that name with another unit in the file. $script:PSCxOrdinalAdvice"
         }
         $key = Get-PSCxPolicyKey -File $file -Unit $name
         if ($accepted.ContainsKey($key)) {

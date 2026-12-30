@@ -593,7 +593,7 @@ Describe 'Get-PSCxPesterLegFault' {
     It 'does not blame the module when PowerShell crashed before it ran a line' {
         foreach ($out in @(), $null, @('', 'free(): invalid pointer')) {
             Get-PSCxPesterLegFault -Version 5.7.1 -ExitCode 134 -Output $out |
-                Should-Be 'Pester 5.7.1: PowerShell ended with exit code 134 before it ran a line, so nothing was proven. Not a module failure.'
+                Should-BeLikeString 'Pester 5.7.1: that PowerShell never started (exit code 134), so nothing was proven about this module.*'
         }
     }
 
@@ -604,7 +604,7 @@ Describe 'Get-PSCxPesterLegFault' {
         @{ Code = 4; Like = "*the gate's own consumer fixture did not run*" }
     ) {
         # More lines than the first, which must not hide it.
-        Get-PSCxPesterLegFault -Version 5.7.1 -ExitCode $Code -Output @('STARTED 7.6.0', 'another line') | Should-BeLikeString $Like
+        Get-PSCxPesterLegFault -Version 5.7.1 -HostVersion 7.6.0 -ExitCode $Code -Output @('STARTED 7.6.0', 'another line') | Should-BeLikeString $Like
     }
 }
 
