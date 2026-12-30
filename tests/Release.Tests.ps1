@@ -619,13 +619,13 @@ Describe 'Get-PSCxSuiteLegFault' {
 
     It 'refuses a PowerShell that is not the version it was asked for' {
         Get-PSCxSuiteLegFault -Version 7.5.13 -ExitCode 0 -Output @('STARTED 7.7.1', '  PowerShell 7.7.1: 9 tests passed, 1 skipped, in 3 s.') |
-            Should-BeLikeString 'PowerShell 7.5.13: the PowerShell that ran is another version (STARTED 7.7.1)*'
+            Should-BeLikeString 'PowerShell 7.5.13: another version ran (STARTED 7.7.1)*'
     }
 
     It 'blames neither the module nor the tests when PowerShell ran nothing, whatever its exit code' {
         foreach ($code in 0, 1, 134) {
             Get-PSCxSuiteLegFault -Version 7.0.13 -ExitCode $code -Output @('No usable version of libssl was found') |
-                Should-Be "PowerShell 7.0.13: it ended with exit code $code before it ran a line of the suite, so nothing was proven. Not a module failure."
+                Should-BeLikeString "PowerShell 7.0.13: that PowerShell never started (exit code $code), so nothing was proven about this module.*"
         }
     }
 

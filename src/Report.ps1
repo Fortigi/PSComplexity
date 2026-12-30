@@ -1,9 +1,9 @@
-# The machine-readable forms of a run, and the one place that writes a file.
+# The machine-readable forms of a run, and reading a JSON document back.
 #
 # Two published formats leave this module: our own report, defined by
 # schemas/v1/report.schema.json and shipped beside the code, and SARIF 2.1.0, which has its own
-# published schema and needs none of ours. Both are built as pure documents and written by a
-# single function, so what a report SAYS can be tested without touching a disk.
+# published schema and needs none of ours. Both are built as pure documents and written by
+# Save-SharedDocument, so what a report SAYS can be tested without touching a disk.
 #
 # A report is not a new shape. It is the scan serialised -- Get-PSCxScan already answers what was
 # in scope, what was measured and what was skipped -- so nothing here decides anything the
@@ -250,17 +250,6 @@ function Get-PSCxSarifRule {
     )
 }
 
-function Get-PSCxSarifUri {
-    # A record's File as the URI SARIF asks for. As written, `x#1.ps1` would end at the `#` and a
-    # literal `%41` would be read as another letter. A full path that starts with a drive letter gets
-    # its scheme, or `C:` would be read as one; so does a share, whose server is the URI's host.
-    [OutputType([string])]
-    [CmdletBinding()]
-    param([Parameter(Mandatory)] [string]$File)
-    $escaped = ($File -split '/' | ForEach-Object { [System.Uri]::EscapeDataString($_) }) -join '/'
-    return $escaped -replace '^([A-Za-z])%3A/', 'file:///$1:/' -replace '^//', 'file://'
-}
-
 function Get-PSCxSarifResult {
     # One result per breached ceiling for one unit: none, one, or two.
     #
@@ -294,7 +283,7 @@ function Get-PSCxSarifResult {
                         # Forward slashes and relative to the repo, which is what code scanning
                         # matches against the checkout. Measure-PSComplexity already produces
                         # File in exactly that form, but for the characters a URI encodes.
-                        artifactLocation = [ordered]@{ uri = Get-PSCxSarifUri -File $Unit.File }
+                        artifactLocation = [ordered]@{ uri = Get-SharedSarifUri -File $Unit.File }
                         region           = [ordered]@{ startLine = $Unit.Line }
                     }
                 }
@@ -397,66 +386,18 @@ function Write-PSCxGateArtifact {
             # Empty becomes null: the report says "no config", not a config with no name.
             Config        = $Config ? $Config : $null
         }
-        Save-PSCxDocument -Path $ReportPath -Document (Get-PSCxReportDocument -Scan $Scan `
+        Save-SharedDocument -Path $ReportPath -Document (Get-PSCxReportDocument -Scan $Scan `
                 -ModuleVersion (Get-PSCxModuleVersion) -GeneratedAt (Get-Date) -Gate $gate)
     }
     if ($SarifPath) {
-        Save-PSCxDocument -Path $SarifPath -Document (Get-PSCxSarifDocument -Breach $Breach -ModuleVersion (Get-PSCxModuleVersion))
+        Save-SharedDocument -Path $SarifPath -Document (Get-PSCxSarifDocument -Breach $Breach -ModuleVersion (Get-PSCxModuleVersion))
     }
-}
-
-function Save-PSCxDocument {
-    # A JSON document -- a report, a SARIF log, a baseline -- written through Save-PSCxText.
-    [OutputType([void])]
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)] $Document,
-        [Parameter(Mandatory)] [string]$Path
-    )
-    # Deep enough for SARIF, which is the deeper of the two formats by a long way: a result
-    # reaches root > runs > run > results > result > locations > location > physicalLocation >
-    # artifactLocation > uri, nine levels down. Our own report needs six.
-    #
-    # ConvertTo-Json truncates past its depth SILENTLY, replacing the tail with its text -- so the
-    # file stays valid JSON and stops matching its schema, which is the shape of bug this module
-    # exists to find. Asserted rather than trusted, because the next nested field can pass any depth.
-    #
-    # Asked by serialising it again as deep as PowerShell goes, which gives the same text exactly
-    # when nothing was cut off. Not by looking for a .NET type name in the text: an acceptance's reason can hold one.
-    # WarningAction, because PowerShell's own warning names a depth and not the file, and 7.0 has none.
-    $depth = 12
-    $json = $Document | ConvertTo-Json -Depth $depth -WarningAction SilentlyContinue
-    if ($json -ne ($Document | ConvertTo-Json -Depth 100 -WarningAction SilentlyContinue)) {
-        throw "Refusing to write $Path : ConvertTo-Json truncated the document at $depth levels. Raise the depth in Save-PSCxDocument."
-    }
-    Save-PSCxText -Path $Path -Text ($json + [System.Environment]::NewLine)
-}
-
-function Save-PSCxText {
-    # The one function that writes a file: the folder made if missing, and a write that fails
-    # failing the run.
-    [OutputType([void])]
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)] [AllowEmptyString()] [string]$Text,
-        [Parameter(Mandatory)] [string]$Path
-    )
-    # Resolved by PowerShell, once, for the folder and the file alike. .NET resolves a relative path
-    # against the directory the PROCESS started in, which Set-Location does not move, and does not
-    # know a PowerShell drive -- so it would make the folder in one place and the write look in another.
-    $full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
-    # A folder that does not exist yet is an ordinary thing to ask for -- reports/ on a fresh clone,
-    # or an artifacts directory a CI step has not made.
-    [System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($full)) | Out-Null
-    # ErrorAction Stop because Set-Content fails non-terminatingly by default: an unwritable
-    # path would otherwise leave the run green and the artefact absent.
-    Set-Content -LiteralPath $full -Value $Text -NoNewline -Encoding utf8 -ErrorAction Stop
 }
 
 function Read-PSCxDocument {
     # A JSON document off disk, or a throw naming the path and what was wrong with it.
     #
-    # The counterpart to Save-PSCxDocument, and here for the same reason: this file owns document
+    # The counterpart to Save-SharedDocument, and here for the same reason: this file owns document
     # I/O so that everything deciding what a document MEANS stays testable without a disk.
     #
     # Three distinct failures, named separately, because a baseline path is the one thing a

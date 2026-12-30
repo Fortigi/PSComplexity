@@ -20,7 +20,7 @@ BeforeAll {
     # missing from it fails with 'term not recognized' in whichever test happens to call
     # into it, which reads as a broken test rather than an unloaded file. Order does not
     # matter: every cross-file reference sits in a function body and resolves at call time.
-    foreach ($f in Get-ChildItem $src -Filter *.ps1) { . $f.FullName }
+    foreach ($f in Get-ChildItem $src -Filter *.ps1 -Recurse) { . $f.FullName }
 
     $script:blWork = Join-Path ([System.IO.Path]::GetTempPath()) "cxblfile-$([System.Guid]::NewGuid().ToString('N'))"
     New-Item -ItemType Directory -Path $script:blWork -Force | Out-Null

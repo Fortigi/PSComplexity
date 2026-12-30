@@ -72,16 +72,17 @@
 
   **`ConvertTo-Json` truncates past its depth SILENTLY**, leaving valid JSON with a .NET type
   name where a value belongs. That shipped here once: every SARIF location read
-  `System.Collections.Specialized.OrderedDictionary`. `Save-PSCxDocument` refuses a document that
+  `System.Collections.Specialized.OrderedDictionary`. `Save-SharedDocument` refuses a document that
   was cut off, because raising the depth fixes today's document and the next nested field
   reintroduces it. It used to look for such a type name in the text, and so refused a report whose
   acceptance reason held one; it now serialises again at the greatest depth and compares.
 
-  **One function writes every file**, `Save-PSCxText`, and it resolves the path through PowerShell.
+  **One function writes every file**, `Save-SharedText`, and it resolves the path through PowerShell.
   .NET resolves a relative path against the directory the process started in, which `Set-Location`
   does not move, so the folder was made in one place and the file looked for in another.
-  `[IO.Path]::GetFullPath` has the same fault and does not know a PowerShell drive. It stays in
-  `Report.ps1` and not in `Path.ps1`: it says where a file goes, not how a record is written.
+  `[IO.Path]::GetFullPath` has the same fault and does not know a PowerShell drive. It is in
+  `src/shared/Document.ps1` and not in `Path.ps1`: it says where a file goes, not how a record is
+  written, and PSMutant writes its reports with the same code.
 
   **Documents are written before an error is reported.** Where errors stop a script, as in GitHub
   Actions, an error written first means that there is no report to read the reason in.

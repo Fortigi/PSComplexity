@@ -59,18 +59,18 @@ jobs:
           path: psmutant
           persist-credentials: false
 
-      - name: Compare the shared check scripts with PSMutant's
+      - name: Compare the shared files with PSMutant's
         if: ${{ !cancelled() }}
         id: shared
         shell: pwsh
         run: |
           $faults = @(./tools/Compare-PSCxSharedTool.ps1 -OtherRoot ./psmutant)
-          if ($faults.Count -eq 0) { Write-Host 'tools/shared is the same in both repositories.'; return }
+          if ($faults.Count -eq 0) { Write-Host 'The shared files are the same in both repositories.'; return }
           $faults | ForEach-Object { Write-Host "DIFFERS: $_" }
-          $body = "The folder tools/shared has to be the same in PSComplexity and PSMutant, and it is not.`n`n" +
+          $body = "The files in tools/shared and src/shared, and the tests of src/shared, have to be the same in PSComplexity and PSMutant, and they are not.`n`n" +
                   (($faults | ForEach-Object { "- $_" }) -join "`n") +
                   "`n`nDecide which copy is right and make the other one the same. A function that has to " +
-                  "differ moves out of the folder, in both. Close this once the folders are the same."
+                  "differ moves out of the folder, in both. Close this once the files are the same."
           "body<<EOF"  >> $env:GITHUB_OUTPUT
           $body        >> $env:GITHUB_OUTPUT
           "EOF"        >> $env:GITHUB_OUTPUT
@@ -90,8 +90,8 @@ jobs:
           # in place, and the run still counts as a success.
           $PSNativeCommandUseErrorActionPreference = $true
           $found = [ordered]@{
-            'Pinned dependencies have moved on'         = $env:PINS_BODY
-            'Shared check scripts differ from PSMutant' = $env:SHARED_BODY
+            'Pinned dependencies have moved on' = $env:PINS_BODY
+            'Shared files differ from PSMutant' = $env:SHARED_BODY
           }
           foreach ($title in $found.Keys) {
             $body = $found[$title]

@@ -7,7 +7,7 @@
 BeforeAll {
     $script:PathCmp = $IsLinux ? [System.StringComparison]::Ordinal : [System.StringComparison]::OrdinalIgnoreCase
     $src = Join-Path (Split-Path -Parent $PSScriptRoot) 'src'
-    foreach ($f in Get-ChildItem $src -Filter *.ps1) { . $f.FullName }
+    foreach ($f in Get-ChildItem $src -Filter *.ps1 -Recurse) { . $f.FullName }
 
     $script:work = [System.IO.Path]::GetFullPath((Join-Path ([System.IO.Path]::GetTempPath()) "cxcfgfile-$([System.Guid]::NewGuid().ToString('N'))"))
     New-Item -ItemType Directory -Path $script:work -Force | Out-Null

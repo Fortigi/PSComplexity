@@ -287,5 +287,5 @@ function Write-PSCxMarkdown {
     )
     $comparison = ($null -eq $Base) ? $null :
         (Get-PSCxComparison -Unit @($Scan.Units) -BaseUnit @($Base.units) -PathComparison $Scan.PathComparison)
-    Save-PSCxText -Path $Path -Text (Get-PSCxMarkdownDocument -Scan $Scan -Top $Top -Gate $Gate -Comparison $comparison -BaseName $BaseName)
+    Save-SharedText -Path $Path -Text (Get-PSCxMarkdownDocument -Scan $Scan -Top $Top -Gate $Gate -Comparison $comparison -BaseName $BaseName)
 }

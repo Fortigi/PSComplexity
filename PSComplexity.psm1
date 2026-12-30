@@ -9,6 +9,9 @@
 
 $src = Join-Path $PSScriptRoot 'src'
 foreach ($file in @(
+        # The same files as in PSMutant: where a path leads, and writing a document.
+        'shared/Link.ps1'
+        'shared/Document.ps1'
         # What a file is called, whoever wrote its name.
         'Path.ps1'
         # What the code scores: the AST, the metrics, what a scan reads and gathers.

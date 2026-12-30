@@ -25,7 +25,9 @@
     "src/Policy.ps1",
     "src/Report.ps1",
     "src/Scan.ps1",
-    "src/Size.ps1"
+    "src/Size.ps1",
+    "src/shared/Document.ps1",
+    "src/shared/Link.ps1"
   ],
   "_tests_comment": "A covering suite is re-run once per mutant of the file it covers, so it has to be CHEAP as well as complete. Policy.ps1 maps to its own tests/Policy.Tests.ps1 rather than to Measure.Tests.ps1, which also drives it end to end: against the measuring suite its 125 mutants cost 19 minutes, and against the pure one they cost 59 seconds. The end-to-end proofs did not move; they are simply not what each mutant pays for. NOTE: a _-prefixed key is exempt only at the TOP level -- inside this object it is read as a mutate path and the run dies looking for a file named after the comment.",
   "tests": {
@@ -79,6 +81,12 @@
     ],
     "src/Size.ps1": [
       "tests/Size.Tests.ps1"
+    ],
+    "src/shared/Document.ps1": [
+      "tests/Document.Tests.ps1"
+    ],
+    "src/shared/Link.ps1": [
+      "tests/Link.Tests.ps1"
     ]
   },
   "_coveredLinesOnly_comment": "OFF, and safe to be off only because coverage is gated at 100% (tools/Measure-PSCxCoverage.ps1). With every command covered, the only lines the tracer cannot see are the ones no command spans -- parameter declarations -- so this adds exactly those mutants and no guaranteed survivors: 564 candidates where coveredLinesOnly gave 560. Left on, they were skipped in silence, and a param() default could move with nothing in the gate noticing. If coverage ever drops below 100%, this has to come back on first, or every uncovered mutant becomes a survivor.",
@@ -106,7 +114,7 @@
     "src/Measure-PSComplexity.ps1:Measure-PSComplexity:0 -> (-1)": "-Path is the only positional parameter; Position 0 and -1 bind identically, checked on 7.5 and 7.6.",
     "src/Measure-PSComplexity.ps1:530:0 -> (-1)": "-Path is the only positional parameter; Position 0 and -1 bind identically, checked on 7.5 and 7.6.",
     "src/Diff.ps1:Get-PSCxUnifiedDiff:$Text -join \"`n\" -> $Text": "The result is split on line breaks next, and -split on an array splits each element and flattens, so the lines are identical with or without the join.",
-    "src/Report.ps1:Save-PSCxDocument:100 -> 99": "The second text is only compared with the one cut off at depth 12: every greater depth gives the same text when nothing was cut off at 12, and another one when something was.",
+    "src/shared/Document.ps1:Save-SharedDocument:100 -> 99": "The second text is only compared with the one cut off at depth 12: every greater depth gives the same text when nothing was cut off at 12, and another one when something was.",
     "src/Markdown.ps1:Get-PSCxMarkdownDocument:$scope -join ' ' -> $scope": "The result goes into a [string[]] cast, which joins an inner array with $OFS -- a single space, the separator this -join names."
   },
   "thresholds": {

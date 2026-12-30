@@ -9,7 +9,7 @@ BeforeAll {
     $script:PathCmp = $IsLinux ? [System.StringComparison]::Ordinal : [System.StringComparison]::OrdinalIgnoreCase
     # Every src file, found and not listed, so a new one cannot be missing here.
     $src = Join-Path (Split-Path -Parent $PSScriptRoot) 'src'
-    foreach ($f in Get-ChildItem $src -Filter *.ps1) { . $f.FullName }
+    foreach ($f in Get-ChildItem $src -Filter *.ps1 -Recurse) { . $f.FullName }
 
     $script:work = Join-Path ([System.IO.Path]::GetTempPath()) "cxchange-$([System.Guid]::NewGuid().ToString('N'))"
     New-Item -ItemType Directory -Path (Join-Path $script:work 'nested') -Force | Out-Null
