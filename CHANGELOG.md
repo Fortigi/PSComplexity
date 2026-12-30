@@ -20,6 +20,7 @@ was taken for a sign that the report had been cut off, and the report was refuse
 could look for another file. Findings already on record keep their identity.
 
 **The Markdown summary shows `<script-body>`.** GitHub read that name as an HTML tag and showed an empty cell.
+A backslash in front of a `|` no longer splits a cell either.
 
 **Two files whose names differ only in case are counted as two.** The summary added their totals together, and
 `fileCount` in the report counted them as one.

@@ -217,12 +217,12 @@ function Measure-PSComplexity {
         foreach ($fileScan in (Get-PSCxPathScan -Path $Path -Seen $seen -Unmatched $unmatched -ChangedSet $change.Set -ChangedLine $change.Line -PathComparison $pathComparison -Recurse:$Recurse -Detailed:$Detailed)) {
             # The projection: units to the output stream, a skip to the error stream.
             #
-            # Write-Error rather than a warning: CI logs routinely swallow warnings, and this
+            # An error rather than a warning: CI logs routinely swallow warnings, and this
             # is the module admitting it did not measure something it was asked to. It is a
             # RENDERING of $fileScan.SkipReason, not the only place that fact exists -- which
             # is what lets the gate read the reason as data instead of capturing this stream.
             if ($fileScan.SkipReason) {
-                Write-Error "Skipped '$($fileScan.File)' -- $($fileScan.SkipReason)"
+                Write-PSCxSkippedFile -File $fileScan.File -Reason $fileScan.SkipReason
                 continue
             }
             $fileScan.Units
@@ -246,20 +246,26 @@ function Measure-PSComplexity {
         $scan = Get-PSCxScan @scanArgs
         # Written before a skip is reported: that is an error, which ends the command where errors stop
         # a script (GitHub Actions' default), and the report is where the skip and its reason are read.
-        if ($ReportPath) {
-            Save-PSCxDocument -Path $ReportPath -Document (Get-PSCxReportDocument -Scan $scan `
-                    -ModuleVersion (Get-PSCxModuleVersion) -GeneratedAt (Get-Date))
+        try {
+            if ($ReportPath) {
+                Save-PSCxDocument -Path $ReportPath -Document (Get-PSCxReportDocument -Scan $scan `
+                        -ModuleVersion (Get-PSCxModuleVersion) -GeneratedAt (Get-Date))
+            }
+            if ($MarkdownPath) {
+                Write-PSCxMarkdown -Path $MarkdownPath -Scan $scan -Top $MarkdownTop -Gate $null -Base $compareBase -BaseName $CompareTo
+            }
         }
-        if ($MarkdownPath) {
-            Write-PSCxMarkdown -Path $MarkdownPath -Scan $scan -Top $MarkdownTop -Gate $null -Base $compareBase -BaseName $CompareTo
+        catch {
+            # No document to read them in, so the units and the skips are given here, and then the
+            # failure. Continue where errors stop, or the first skip would hide that failure.
+            $scan.Units
+            Write-PSCxScanError -Scan $scan -ErrorAction ($ErrorActionPreference -eq 'Stop' ? 'Continue' : $ErrorActionPreference)
+            throw
         }
         # The same projection the streaming path makes: units out, a skip to the error stream.
         # Rendered here too, so -ReportPath does not quietly silence the one thing the command
         # says when it could not read a file.
-        foreach ($skip in $scan.Skipped) {
-            Write-Error "Skipped '$($skip.File)' -- $($skip.Reason)"
-        }
-        Write-PSCxUnmatchedPath -Unmatched $scan.Unmatched
+        Write-PSCxScanError -Scan $scan
         $scan.Units
     }
 }

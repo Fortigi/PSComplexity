@@ -44,6 +44,11 @@ Describe 'a table cell' {
         ConvertTo-PSCxMarkdownCell -Text $null | Should-Be ''
     }
 
+    It 'escapes a backslash, so one in front of a pipe does not end the cell' {
+        ConvertTo-PSCxMarkdownCell -Text 'a\|b' | Should-Be 'a\\\|b'
+        ConvertTo-PSCxMarkdownCell -Text 'a\<b' | Should-Be 'a\\&lt;b'
+    }
+
     It 'escapes what a page would read as a tag or an entity (#290)' {
         ConvertTo-PSCxMarkdownCell -Text '<script-body>' | Should-Be '&lt;script-body>'
         ConvertTo-PSCxMarkdownCell -Text 'a&lt;b' | Should-Be 'a&amp;lt;b'
