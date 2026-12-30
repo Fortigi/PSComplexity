@@ -15,8 +15,8 @@ whose target starts with such a folder, as in `Volume{old}\src`, was read as the
 
 **When Windows does not say which drive a link belongs to, the message says what to do.** A link can name its
 drive by an id, and the gate asks Windows for the letter. When that failed, the gate stopped with only
-Windows' own text, such as `Access denied`. It now names the volume and advises to write the path and the
-changed files without the link.
+Windows' own text, such as `Access denied`, or printed that text and went on with the id. It now stops, names
+the volume, and advises to write the path and the changed files without the link.
 
 ## [0.8.3] - 2026-12-30
 

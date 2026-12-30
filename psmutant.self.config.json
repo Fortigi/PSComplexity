@@ -12,6 +12,7 @@
     "src/AnalyzerRule.ps1",
     "src/Ast.ps1",
     "src/BaselineFile.ps1",
+    "src/Change.ps1",
     "src/Cognitive.ps1",
     "src/Config.ps1",
     "src/ConfigFile.ps1",
@@ -36,6 +37,9 @@
     ],
     "src/BaselineFile.ps1": [
       "tests/BaselineFile.Tests.ps1"
+    ],
+    "src/Change.ps1": [
+      "tests/Change.Tests.ps1"
     ],
     "src/Cognitive.ps1": [
       "tests/Cognitive.Tests.ps1"

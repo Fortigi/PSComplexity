@@ -18,6 +18,7 @@ foreach ($file in @(
         'Size.ps1'
         'InlineAccept.ps1'
         'Diff.ps1'
+        'Change.ps1'
         'Scan.ps1'
         # What a run decides and writes: the policy, the reports, the files behind them.
         'Policy.ps1'

@@ -200,6 +200,9 @@ src/Path.ps1                   what a file is called, whoever wrote its name: th
                                nothing; read a path anywhere else and #231 is back.
 src/Diff.ps1                   changed lines from a unified diff (#168): the `+++` and `@@` headers,
                                and which unit owns each changed line. Pure: text and a span table.
+src/Change.ps1                 which files a run is about: what -ChangedFile or -ChangedDiff names, less
+                               what the config excludes, and the changes the run should have read
+                               and did not. Asked by the scan, and never scans.
 src/Policy.ps1                 which units are excused from the ceilings, and on what terms:
                                acceptances, baselines, and the ONE unit-identity key both use.
                                Pure.
@@ -849,9 +852,9 @@ and expensive to rebuild, and because each one has already earned its keep.
   `Get-PSCxNesting` belongs there even though only `Cognitive.ps1` calls it -- placement
   follows what a function consults, not who calls it.
 
-- **Nothing in `src/` swallows an error.** There is no `-ErrorAction SilentlyContinue`, and the
-  single `try` -- in `Read-PSCxDocument` -- re-throws with the path attached rather than
-  continuing. Keep it that way: the failure this project exists to catch is a number that was
+- **Nothing in `src/` swallows an error.** There is no `-ErrorAction SilentlyContinue`, and every
+  `catch` -- in `Read-PSCxDocument`, which attaches the path, and in `Get-PSCxVolumeLetter`, which names
+  the volume -- throws again rather than continuing. Keep it that way: the failure this project exists to catch is a number that was
   never measured being reported as a number that was, and a swallowed error is how that happens.
 
   This entry used to say "there is no `try`", which was false and in a way that mattered: read as

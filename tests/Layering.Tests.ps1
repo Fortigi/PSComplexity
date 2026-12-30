@@ -28,6 +28,7 @@ BeforeAll {
         # that takes a path in from outside asks it, so that two of them cannot spell one file two ways.
         'AnalyzerRule.ps1 -> Path.ps1'
         'BaselineFile.ps1 -> Path.ps1'
+        'Change.ps1 -> Path.ps1'
         'Diff.ps1 -> Path.ps1'
         'Markdown.ps1 -> Path.ps1'
         'Measure-PSComplexity.ps1 -> Path.ps1'
@@ -55,11 +56,17 @@ BeforeAll {
         # Changed lines from a diff (#168), applied where the unit spans are at hand. Diff.ps1
         # reads text and a span table, and reaches only the reading of a name git quoted.
         'Scan.ps1 -> Diff.ps1'
+        # Which files a run is about. Change.ps1 reads the diff and answers the walk's questions; it never
+        # scans, so nothing about the walk may move into it.
+        'Change.ps1 -> Diff.ps1'
+        'Scan.ps1 -> Change.ps1'
 
         # The composition root. It owns most of the graph on purpose: it is wiring, so it is
         # allowed to know about everything, and nothing is allowed to know about it. It no longer
         # reaches a metric directly -- it asks the scan.
         'Measure-PSComplexity.ps1 -> Scan.ps1'
+        # Only to read -ChangedFile and -ChangedDiff, which are refused before any scan starts.
+        'Measure-PSComplexity.ps1 -> Change.ps1'
 
         # Serialisation is downstream of measurement and must stay a sink. A report layer that
         # reached back into Ast.ps1 or a metric would be deciding what a number MEANS while
@@ -96,6 +103,8 @@ BeforeAll {
         'AnalyzerRule.ps1 -> Policy.ps1'
         'AnalyzerRule.ps1 -> Report.ps1'
         'AnalyzerRule.ps1 -> Scan.ps1'
+        # Whether the config excludes the file.
+        'AnalyzerRule.ps1 -> Change.ps1'
     )
 
     function Get-SrcAst {
