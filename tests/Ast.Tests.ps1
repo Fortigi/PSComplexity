@@ -506,6 +506,16 @@ Describe 'Test-PSCxFlowCommand' {
             Should-BeTrue
     }
 
+    It 'is <Expected> for <Name> (#293)' -ForEach @(
+        @{ Name = 'Microsoft.PowerShell.Core\ForEach-Object'; Expected = $true }
+        @{ Name = 'microsoft.powershell.core\where-object'; Expected = $true }
+        @{ Name = 'Other\ForEach-Object'; Expected = $false }
+        @{ Name = 'Microsoft.PowerShell.Core\%'; Expected = $false }
+        @{ Name = '.\Where-Object'; Expected = $false }
+    ) {
+        Test-PSCxFlowCommand -Node (FirstNode (Tree "1..3 | $Name { `$_ }") 'CommandAst') | Should-Be $Expected
+    }
+
     It 'is false for an ordinary command' {
         Test-PSCxFlowCommand -Node (FirstNode (Tree 'Get-Item x') 'CommandAst') | Should-BeFalse
     }

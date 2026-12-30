@@ -9,6 +9,16 @@ All notable changes to PSComplexity are documented here. Format follows
 
 ### For consumers
 
+**The metric version is now 4, so a committed baseline has to be written again.** The gate refuses a
+baseline recorded against version 3, and `-CompareTo` a report from it. Update the module, run the gate once
+with `-UpdateBaseline` before you change any code, and review the diff. If you use `-CompareTo`, make a new
+report with this version first. Without a baseline and without `-CompareTo` there is nothing to do.
+
+**`ForEach-Object` and `Where-Object` also score with their module name in front.** Written as
+`Microsoft.PowerShell.Core\ForEach-Object` they counted for nothing, so such a loop scored lower than the same
+loop written the usual way. Only code that writes them like that scores higher, and can go over a ceiling now;
+every other score is unchanged.
+
 **A report in a new folder is written where you are, also after `Set-Location`.** With a relative path, the
 folder was made in the directory PowerShell was started in, and writing the report then failed. This held for
 `-ReportPath`, `-SarifPath`, `-MarkdownPath` and a new baseline. A path on a PowerShell drive works now too.

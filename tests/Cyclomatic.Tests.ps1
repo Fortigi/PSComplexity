@@ -18,6 +18,8 @@ $script:CyclomaticCases = @(
     @{ name = 'the foreach KEYWORD scores identically'; expected = 3; code = 'function T { param($xs) foreach ($x in $xs) { if ($x) { 1 } } }' }
     @{ name = 'Where-Object is a conditional'; expected = 2; code = 'function T { param($xs) $xs | Where-Object { $_ -gt 0 } }' }
     @{ name = 'the % alias counts too'; expected = 2; code = 'function T { param($xs) $xs | % { $_ } }' }
+    @{ name = 'ForEach-Object with its module in front is a loop'; expected = 3; code = 'function T { param($xs) $xs | Microsoft.PowerShell.Core\ForEach-Object { if ($_) { 1 } } }' }
+    @{ name = 'Where-Object with its module in front is a conditional'; expected = 2; code = 'function T { param($xs) $xs | Microsoft.PowerShell.Core\Where-Object { $_ -gt 0 } }' }
     # The intrinsic methods, each paired with the cmdlet case above it: the same logic must
     # score the same however it is spelled (#159).
     @{ name = 'the .ForEach() method scores as ForEach-Object'; expected = 3; code = 'function T { param($xs) $xs.ForEach({ if ($_) { 1 } }) }' }

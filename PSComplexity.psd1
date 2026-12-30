@@ -21,6 +21,8 @@
             ProjectUri   = 'https://github.com/Fortigi/PSComplexity'
             ReleaseNotes = 'PSComplexity 0.8.5
 
+- The metric version is now 4, so a committed baseline has to be written again.
+- ForEach-Object and Where-Object also score with their module name in front.
 - A report in a new folder is written where you are, also after Set-Location.
 - A report no longer fails on the text of an acceptance.
 - File names with a space, # or % are written correctly in SARIF.

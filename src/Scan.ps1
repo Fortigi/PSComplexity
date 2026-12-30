@@ -71,7 +71,8 @@ function Get-PSCxSourceFile {
 #    itself (#182).
 # 3: code in the arguments of a constructor's base() call scores in the constructor, not in the
 #    script body (#241).
-$script:PSCxMetricVersion = 3
+# 4: ForEach-Object and Where-Object score with Microsoft.PowerShell.Core in front too (#293).
+$script:PSCxMetricVersion = 4
 
 function Get-PSCxCaseTwinScan {
     # A file the seen set refused: nothing when it is a file already measured, a SKIP when it is a
