@@ -852,9 +852,9 @@ and expensive to rebuild, and because each one has already earned its keep.
   `Get-PSCxNesting` belongs there even though only `Cognitive.ps1` calls it -- placement
   follows what a function consults, not who calls it.
 
-- **Nothing in `src/` swallows an error.** There is no `-ErrorAction SilentlyContinue`, and the
-  single `try` -- in `Read-PSCxDocument` -- re-throws with the path attached rather than
-  continuing. Keep it that way: the failure this project exists to catch is a number that was
+- **Nothing in `src/` swallows an error.** There is no `-ErrorAction SilentlyContinue`, and every
+  `catch` -- in `Read-PSCxDocument`, which attaches the path, and in `Get-PSCxVolumeLetter`, which names
+  the volume -- throws again rather than continuing. Keep it that way: the failure this project exists to catch is a number that was
   never measured being reported as a number that was, and a swallowed error is how that happens.
 
   This entry used to say "there is no `try`", which was false and in a way that mattered: read as
