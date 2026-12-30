@@ -5,6 +5,30 @@ All notable changes to PSComplexity are documented here. Format follows
 
 ## [Unreleased]
 
+## [0.8.5] - 2026-12-30
+
+### For consumers
+
+**A report in a new folder is written where you are, also after `Set-Location`.** With a relative path, the
+folder was made in the directory PowerShell was started in, and writing the report then failed. This held for
+`-ReportPath`, `-SarifPath`, `-MarkdownPath` and a new baseline. A path on a PowerShell drive works now too.
+
+**A report no longer fails on the text of an acceptance.** A reason that held a name such as `System.Object[]`
+was taken for a sign that the report had been cut off, and the report was refused.
+
+**File names with a space, `#` or `%` are written correctly in SARIF.** They were not encoded, so code scanning
+could look for another file. Findings already on record keep their identity.
+
+**The Markdown summary shows `<script-body>`.** GitHub read that name as an HTML tag and showed an empty cell.
+
+**Two files whose names differ only in case are counted as two.** The summary added their totals together, and
+`fileCount` in the report counted them as one.
+
+**`Measure-PSComplexity` writes its report before it reports an error.** Where errors stop a script, as in GitHub
+Actions, one file that did not parse meant that there was no report at all. The command still stops.
+
+**`-CompareTo` refuses a report with another `schemaVersion`.** It was read as if it had this version's format.
+
 ## [0.8.4] - 2026-12-30
 
 ### For consumers
