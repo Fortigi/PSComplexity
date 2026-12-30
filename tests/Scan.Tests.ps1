@@ -413,8 +413,8 @@ Describe 'Get-PSCxMetricVersion' {
     It 'reports the version this build measures with' {
         # Read through the function rather than the variable, because no other file may reach
         # into this one's module state -- tests/Layering.Tests.ps1 asserts exactly that.
-        # 3 since code in a base() call scores in its constructor (#241).
-        Get-PSCxMetricVersion | Should-Be 3
+        # 4 since ForEach-Object and Where-Object score with their module name in front (#293).
+        Get-PSCxMetricVersion | Should-Be 4
     }
 }
 

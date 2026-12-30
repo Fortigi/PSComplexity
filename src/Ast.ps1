@@ -45,9 +45,12 @@ $script:PSCxNestingTypes = @(
 # `foreach` and `where` appear here as ALIASES: the keyword forms parse to
 # ForEachStatementAst and a filter script block, never to a CommandAst, so a CommandAst
 # carrying those names can only be the alias.
+#
+# With a module in front, only these two (#293). An alias belongs to no module, so `Module\%` runs
+# nothing, and with any other module in front it is somebody else's command.
 $script:PSCxFlowCommands = @(
-    'ForEach-Object', 'foreach', '%',
-    'Where-Object', 'where', '?'
+    'ForEach-Object', 'foreach', '%', 'Microsoft.PowerShell.Core\ForEach-Object',
+    'Where-Object', 'where', '?', 'Microsoft.PowerShell.Core\Where-Object'
 )
 
 # The same two, written as the intrinsic methods every object carries: `$x.ForEach({ })` and
