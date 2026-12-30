@@ -244,6 +244,15 @@ function Measure-PSComplexity {
         if ($PSBoundParameters.ContainsKey('ChangedFile')) { $scanArgs.ChangedFile = $ChangedFile }
         if ($PSBoundParameters.ContainsKey('ChangedDiff')) { $scanArgs.ChangedDiff = $change.Diff }
         $scan = Get-PSCxScan @scanArgs
+        # Written before a skip is reported: that is an error, which ends the command where errors stop
+        # a script (GitHub Actions' default), and the report is where the skip and its reason are read.
+        if ($ReportPath) {
+            Save-PSCxDocument -Path $ReportPath -Document (Get-PSCxReportDocument -Scan $scan `
+                    -ModuleVersion (Get-PSCxModuleVersion) -GeneratedAt (Get-Date))
+        }
+        if ($MarkdownPath) {
+            Write-PSCxMarkdown -Path $MarkdownPath -Scan $scan -Top $MarkdownTop -Gate $null -Base $compareBase -BaseName $CompareTo
+        }
         # The same projection the streaming path makes: units out, a skip to the error stream.
         # Rendered here too, so -ReportPath does not quietly silence the one thing the command
         # says when it could not read a file.
@@ -252,13 +261,6 @@ function Measure-PSComplexity {
         }
         Write-PSCxUnmatchedPath -Unmatched $scan.Unmatched
         $scan.Units
-        if ($ReportPath) {
-            Save-PSCxDocument -Path $ReportPath -Document (Get-PSCxReportDocument -Scan $scan `
-                    -ModuleVersion (Get-PSCxModuleVersion) -GeneratedAt (Get-Date))
-        }
-        if ($MarkdownPath) {
-            Write-PSCxMarkdown -Path $MarkdownPath -Scan $scan -Top $MarkdownTop -Gate $null -Base $compareBase -BaseName $CompareTo
-        }
     }
 }
 

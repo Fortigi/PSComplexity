@@ -1,6 +1,6 @@
 @{
     RootModule           = 'PSComplexity.psm1'
-    ModuleVersion        = '0.8.4'
+    ModuleVersion        = '0.8.5'
     GUID                 = '961aa886-4f8e-40c0-9d25-68fd4c52e69f'
     Author               = 'Fortigi'
     CompanyName          = 'Fortigi'
@@ -19,12 +19,17 @@
             Tags         = @('complexity', 'cyclomatic', 'cognitive', 'code-quality', 'ast', 'metrics', 'maintainability', 'lint', 'ci')
             LicenseUri   = 'https://github.com/Fortigi/PSComplexity/blob/main/LICENSE'
             ProjectUri   = 'https://github.com/Fortigi/PSComplexity'
-            ReleaseNotes = 'PSComplexity 0.8.4
+            ReleaseNotes = 'PSComplexity 0.8.5
 
-- On Windows, a folder called Volume{...} behind a symbolic link is no longer taken for a volume id.
-- When Windows does not say which drive a link belongs to, the message says what to do.
+- A report in a new folder is written where you are, also after Set-Location.
+- A report no longer fails on the text of an acceptance.
+- File names with a space, # or % are written correctly in SARIF.
+- The Markdown summary shows <script-body>.
+- Two files whose names differ only in case are counted as two.
+- Measure-PSComplexity writes its report before it reports an error.
+- -CompareTo refuses a report with another schemaVersion.
 
-Full release notes: https://github.com/Fortigi/PSComplexity/releases/tag/v0.8.4'
+Full release notes: https://github.com/Fortigi/PSComplexity/releases/tag/v0.8.5'
         }
     }
 }

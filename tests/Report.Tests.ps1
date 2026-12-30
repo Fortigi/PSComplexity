@@ -504,8 +504,28 @@ Describe 'the SARIF log' {
         # by accident and the test passes whatever the fingerprint is built from.
         $r = @($script:sarif.runs[0].results |
                 Where-Object { $_.partialFingerprints.psComplexityUnit -like '*Invoke-Hot' })[0]
-        $r.partialFingerprints.psComplexityUnit |
-            Should-Be "$($r.locations[0].physicalLocation.artifactLocation.uri)|Invoke-Hot"
+        # Against the measured name, not the uri: on Windows the uri of a full path starts with file:///.
+        $file = @(Measure-PSComplexity -Path (Join-Path $script:work 'hot.ps1'))[0].File
+        $r.partialFingerprints.psComplexityUnit | Should-Be "$file|Invoke-Hot"
+    }
+
+    It 'encodes the file in the uri and leaves the fingerprint alone (#289)' {
+        # The fingerprint is what a finding already on record is matched by, so it keeps the name as is.
+        $unit = [pscustomobject]@{ File = 'src/My Folder/x#1 100%.ps1'; Unit = 'Get-A'; Line = 3; Cyclomatic = 20; Cognitive = 0 }
+        $r = @(Get-PSCxSarifResult -Unit $unit -MaxCyclomatic 15 -MaxCognitive 15)[0]
+        $r.locations[0].physicalLocation.artifactLocation.uri | Should-Be 'src/My%20Folder/x%231%20100%25.ps1'
+        $r.partialFingerprints.psComplexityUnit | Should-Be 'src/My Folder/x#1 100%.ps1|Get-A'
+    }
+
+    It 'writes <File> as the uri <Uri> (#289)' -ForEach @(
+        @{ File = 'src/plain-1.0_a.ps1'; Uri = 'src/plain-1.0_a.ps1' }
+        @{ File = '/tmp/a b.ps1'; Uri = '/tmp/a%20b.ps1' }
+        @{ File = 'C:/a b/x.ps1'; Uri = 'file:///C:/a%20b/x.ps1' }
+        @{ File = '//server/share/x.ps1'; Uri = 'file://server/share/x.ps1' }
+        @{ File = 'src/c:/x.ps1'; Uri = 'src/c%3A/x.ps1' }
+        @{ File = 'src//x.ps1'; Uri = 'src//x.ps1' }
+    ) {
+        Get-PSCxSarifUri -File $File | Should-Be $Uri
     }
 
     It 'reports at error level, matching the build it just failed' {
@@ -553,6 +573,28 @@ Describe 'the version a report claims it came from' {
     }
 }
 
+Describe 'the schema version a reader compares with (#294)' {
+    It 'is the one a report carries' {
+        $scan = [pscustomobject]@{
+            Units = @(); Skipped = @(); Unmatched = @(); MetricVersion = 3
+            Scope = [pscustomobject]@{ Path = @('.'); Recurse = $true; Root = '/r'; ChangedFile = $null; ChangedLines = $null; Exclude = @(); Excluded = @() }
+        }
+        $document = Get-PSCxReportDocument -Scan $scan -ModuleVersion '1' -GeneratedAt ([datetime]'2026-01-01Z')
+        Get-PSCxReportSchemaVersion | Should-Be 1
+        $document.schemaVersion | Should-Be 1
+    }
+}
+
+Describe 'the number of files in a report (#290)' {
+    It 'counts two names that differ only in case as two, and one name once' {
+        $units = foreach ($file in 'src/a.ps1', 'src/A.ps1', 'src/a.ps1') {
+            [pscustomobject]@{ File = $file; Unit = 'Get-A'; Line = 1; Cyclomatic = 1; Cognitive = 0 }
+        }
+        (Get-PSCxReportSummary -Unit $units).fileCount | Should-Be 2
+        (Get-PSCxReportSummary -Unit @()).fileCount | Should-Be 0
+    }
+}
+
 Describe 'writing a document' {
 
     It 'creates the directory a report is asked for' {
@@ -593,6 +635,20 @@ Describe 'writing a document' {
         # one this writer uses.
         { Save-PSCxDocument -Path (Join-Path $script:out 'deep.json') -Document (Get-NestedDocument -Levels 13) } |
             Should-Throw -ExceptionMessage '*truncated*'
+        Test-Path -LiteralPath (Join-Path $script:out 'deep.json') | Should-BeFalse
+    }
+
+    It 'writes a text that names a .NET type, which is no sign of truncation (#288)' {
+        $p = Join-Path $script:out 'type-name.json'
+        $reason = 'System.Object[] System.Collections.Hashtable System.Collections.Specialized.OrderedDictionary'
+        Save-PSCxDocument -Path $p -Document ([ordered]@{ reason = $reason })
+        (Get-Content -LiteralPath $p -Raw | ConvertFrom-Json).reason | Should-Be $reason
+    }
+
+    It 'ends the file with one line break' {
+        $p = Join-Path $script:out 'ending.json'
+        Save-PSCxDocument -Path $p -Document 1
+        [System.IO.File]::ReadAllText($p) | Should-Be "1$([System.Environment]::NewLine)"
     }
 }
 
@@ -844,5 +900,32 @@ Describe 'writing a text artefact (#167)' {
         try { Save-PSCxText -Path 'bare.md' -Text 'x' }
         finally { Pop-Location }
         [System.IO.File]::ReadAllText((Join-Path $dir 'bare.md')) | Should-Be 'x'
+    }
+
+    It 'makes a new folder where PowerShell is, not where the process started (#287)' {
+        # The name is this test's own, so nothing else can have made it in the process directory.
+        $dir = Join-Path $script:work "txt-$([System.Guid]::NewGuid().ToString('N'))"
+        $new = "new-$([System.Guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        Push-Location $dir
+        try { Save-PSCxText -Path "$new/s.md" -Text 'x' }
+        finally { Pop-Location }
+        [System.IO.File]::ReadAllText((Join-Path $dir "$new/s.md")) | Should-Be 'x'
+        Test-Path -LiteralPath (Join-Path ([System.IO.Directory]::GetCurrentDirectory()) $new) | Should-BeFalse
+    }
+
+    It 'takes a path on a PowerShell drive, also into a new folder (#287)' {
+        $dir = Join-Path $script:work "txt-$([System.Guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        New-PSDrive -Name PSCxOut -PSProvider FileSystem -Root $dir | Out-Null
+        try { Save-PSCxText -Path 'PSCxOut:/new/s.md' -Text 'x' }
+        finally { Remove-PSDrive -Name PSCxOut }
+        [System.IO.File]::ReadAllText((Join-Path $dir 'new/s.md')) | Should-Be 'x'
+    }
+
+    It 'takes a name with wildcard characters as it is' {
+        $p = Join-Path $script:work "txt-$([System.Guid]::NewGuid().ToString('N'))/[a]/s[1].md"
+        Save-PSCxText -Path $p -Text 'x'
+        [System.IO.File]::ReadAllText($p) | Should-Be 'x'
     }
 }

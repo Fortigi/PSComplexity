@@ -8,11 +8,12 @@
 # ten of twelve breaches would be the partial number this project exists to distrust.
 
 function ConvertTo-PSCxMarkdownCell {
-    # Text that is safe inside a table cell: a pipe would end the cell, and a line break the row.
+    # Text that is safe inside a table cell: a pipe would end the cell, a line break the row, and
+    # `<script-body>` would be an HTML tag, which a page shows as nothing.
     [OutputType([string])]
     [CmdletBinding()]
     param([Parameter(Mandatory)] [AllowEmptyString()] [AllowNull()] $Text)
-    return ([string]$Text).Replace('|', '\|').Replace("`r", '').Replace("`n", ' ')
+    return ([string]$Text).Replace('&', '&amp;').Replace('<', '&lt;').Replace('|', '\|').Replace("`r", '').Replace("`n", ' ')
 }
 
 function Get-PSCxMarkdownTable {
@@ -51,11 +52,12 @@ function Get-PSCxHotspot {
 
 function Get-PSCxFileTotal {
     # Per file: how many units, the summed cognitive score, and the highest of each metric --
-    # ordered by the sum, so the file with the most to read comes first.
+    # ordered by the sum, so the file with the most to read comes first. Case-sensitive, because
+    # src/a.ps1 and src/A.ps1 are two files where the file system says so.
     [OutputType([pscustomobject])]
     [CmdletBinding()]
     param([Parameter(Mandatory)] [AllowEmptyCollection()] [object[]]$Unit)
-    $totals = foreach ($group in ($Unit | Group-Object File)) {
+    $totals = foreach ($group in ($Unit | Group-Object File -CaseSensitive)) {
         [pscustomobject]@{
             File          = $group.Name
             Units         = $group.Count
@@ -76,10 +78,15 @@ function Get-PSCxCompareFault {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)] [AllowNull()] $Document,
-        [Parameter(Mandatory)] [int]$MetricVersion
+        [Parameter(Mandatory)] [int]$MetricVersion,
+        [Parameter(Mandatory)] [int]$SchemaVersion
     )
     if ($Document.generatedFrom -ne 'PSComplexity' -or $null -eq $Document.units) {
         return 'it is not a PSComplexity JSON report -- write one with -ReportPath'
+    }
+    # -ne, because a report from a NEWER PSComplexity cannot be read either.
+    if ([int]$Document.schemaVersion -ne $SchemaVersion) {
+        return "it is schemaVersion $($Document.schemaVersion) and this PSComplexity reads $SchemaVersion"
     }
     if ([int]$Document.metricVersion -ne $MetricVersion) {
         return "it was measured with metric version $($Document.metricVersion) and this run with $MetricVersion, so its numbers are not comparable"
@@ -251,7 +258,7 @@ function Read-PSCxCompareBase {
     $path = [string]$Bound['CompareTo']
     if (-not $path) { return $null }
     $document = Read-PSCxDocument -Path $path
-    $fault = Get-PSCxCompareFault -Document $document -MetricVersion $MetricVersion
+    $fault = Get-PSCxCompareFault -Document $document -MetricVersion $MetricVersion -SchemaVersion (Get-PSCxReportSchemaVersion)
     if ($fault) { throw "Cannot compare with $path : $fault." }
     # The report names files from the directory its run was in, so look here and then up. Unlike a
     # baseline it can come from anywhere, so where it is kept says nothing.
