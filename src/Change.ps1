@@ -184,7 +184,7 @@ function Test-PSCxSelectedFile {
         [Parameter(Mandatory)] [string]$Root,
         [Parameter(Mandatory)] [System.StringComparison]$PathComparison,
         [System.Collections.Generic.HashSet[string]]$ChangedSet,
-        # The walk's real paths so far (Get-PSCxRealPath). Only a changed set asks for them.
+        # The walk's real paths so far (Get-SharedRealPath). Only a changed set asks for them.
         [System.Collections.Generic.Dictionary[string, object]]$Known = [System.Collections.Generic.Dictionary[string, object]]::new(),
         # The resolved config's Exclude -- Base, Pattern, Regex -- or $null for none.
         $Exclude,
@@ -237,13 +237,13 @@ function Get-PSCxUnreadChange {
     # Before looking for links, which walks the given directories again.
     if ($missed.Count -eq 0) { return }
     $place = @(Get-PSCxReachableDirectory -Directory @(Get-PSCxPathDirectory -Path $Path) -Known $known)
-    $volume = @(@($place.Real) + @($Seen | ForEach-Object { Get-PSCxRealPath -Path $_ -Known $known }) |
+    $volume = @(@($place.Real) + @($Seen | ForEach-Object { Get-SharedRealPath -Path $_ -Known $known }) |
             ForEach-Object { [System.IO.Path]::GetPathRoot($_) } | Select-Object -Unique)
     $selection = @{ Root = $Root; PathComparison = $PathComparison; Exclude = $Exclude
         # A list of its own: Scope.Excluded names only files the run would otherwise have measured.
         Excluded = [System.Collections.Generic.List[string]]::new() }
     # The set names files relative to the real root, so this is where they really are.
-    $realRoot = Get-PSCxRealPath -Path $Root -Known $known
+    $realRoot = Get-SharedRealPath -Path $Root -Known $known
     foreach ($file in $missed) {
         if (Test-PSCxSelectedFile -File (Get-PSCxWrittenFull -Path $file -Root $Root) @selection) {
             Get-PSCxMissedChange -File $file -Real (Get-PSCxWrittenFull -Path $file -Root $realRoot) `
@@ -326,7 +326,7 @@ function Get-PSCxReachableDirectory {
     $queue = [System.Collections.Generic.List[string]]::new($Directory)
     $walked = [System.Collections.Generic.HashSet[string]]::new()
     for ($i = 0; $i -lt $queue.Count; $i++) {
-        $real = Get-PSCxRealPath -Path $queue[$i] -Known $Known
+        $real = Get-SharedRealPath -Path $queue[$i] -Known $Known
         [pscustomobject]@{ Named = $queue[$i]; Real = $real }
         # Named again but walked once: a link to a directory above itself would otherwise never end.
         if (-not $walked.Add($real)) { continue }

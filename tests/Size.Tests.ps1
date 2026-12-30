@@ -4,7 +4,7 @@
 
 BeforeAll {
     $src = Join-Path (Split-Path -Parent $PSScriptRoot) 'src'
-    foreach ($f in Get-ChildItem $src -Filter *.ps1) { . $f.FullName }
+    foreach ($f in Get-ChildItem $src -Filter *.ps1 -Recurse) { . $f.FullName }
     function script:Get-Loc { param([string]$Code)
         $tokens = $null
         $ast = [System.Management.Automation.Language.Parser]::ParseInput($Code, [ref]$tokens, [ref]$null)

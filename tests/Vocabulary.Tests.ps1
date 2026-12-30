@@ -65,7 +65,7 @@ BeforeAll {
     # because a type mentioned only in a comment would otherwise count as handled -- the same
     # optimism this test exists to remove, one level up.
     $srcDir = Join-Path (Split-Path -Parent $PSScriptRoot) 'src'
-    $code = foreach ($f in Get-ChildItem $srcDir -Filter *.ps1) {
+    $code = foreach ($f in Get-ChildItem $srcDir -Filter *.ps1 -Recurse) {
         $tokens = $null; $errs = $null
         [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$tokens, [ref]$errs) | Out-Null
         ($tokens | Where-Object { $_.Kind -ne 'Comment' } | ForEach-Object { $_.Text }) -join ' '

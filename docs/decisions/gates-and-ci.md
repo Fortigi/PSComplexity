@@ -114,6 +114,13 @@ and means a future test that does start one cannot quietly halve the number.
   not see a difference in line endings or in a byte order mark. A
   function that has to differ moves out of the folder; one that is only alike never goes in.
 
+- **`src/shared/` is the same agreement for code that ships.** Both modules follow links and write
+  documents in the same way, and a fault repaired in one copy only is still in the other. The names there
+  start with `Shared`. Each file has a test file of its own, `tests/<name>.Tests.ps1`, which loads nothing
+  else and is compared too: a covering suite has to kill the file's mutants in both repositories. Each
+  module still ships its own copy, because neither may depend on the other being installed. A message in
+  it names neither module nor a parameter that only one has.
+
 - **A pull request pays only for the expensive gates its change can reach.** `Get-PSCxGatePlan` in
   `ReleaseDecisions.ps1` decides, from the files a PR changed, whether self-assessment and the
   compatibility legs run; `tools/Get-PSCxGatePlan.ps1` gathers the inputs and prints the reason for

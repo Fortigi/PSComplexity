@@ -8,7 +8,7 @@ BeforeAll {
     # missing from it fails with 'term not recognized' in whichever test happens to call
     # into it, which reads as a broken test rather than an unloaded file. Order does not
     # matter: every cross-file reference sits in a function body and resolves at call time.
-    foreach ($f in Get-ChildItem $script:src -Filter *.ps1) { . $f.FullName }
+    foreach ($f in Get-ChildItem $script:src -Filter *.ps1 -Recurse) { . $f.FullName }
     $script:units = @(Measure-PSComplexity -Path $script:src -Recurse)
 }
 

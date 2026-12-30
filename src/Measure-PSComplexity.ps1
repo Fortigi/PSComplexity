@@ -248,7 +248,7 @@ function Measure-PSComplexity {
         # a script (GitHub Actions' default), and the report is where the skip and its reason are read.
         try {
             if ($ReportPath) {
-                Save-PSCxDocument -Path $ReportPath -Document (Get-PSCxReportDocument -Scan $scan `
+                Save-SharedDocument -Path $ReportPath -Document (Get-PSCxReportDocument -Scan $scan `
                         -ModuleVersion (Get-PSCxModuleVersion) -GeneratedAt (Get-Date))
             }
             if ($MarkdownPath) {

@@ -1,4 +1,5 @@
-# tools/shared: the folder that is the same in this repository and in PSMutant, and its comparison.
+# tools/shared and src/shared: the folders that are the same in this repository and in PSMutant, and
+# their comparison.
 
 BeforeAll {
     $script:repo = Split-Path -Parent $PSScriptRoot
@@ -11,9 +12,9 @@ Describe 'Get-PSCxSharedToolFault' {
         $theirs = @{ 'Same.ps1' = 'a'; 'Changed.ps1' = 'word'; 'Theirs.ps1' = 'a' }
         $faults = Get-PSCxSharedToolFault -Ours $ours -Theirs $theirs
         Should-BeCollection -Actual $faults -Expected @(
-            'tools/shared/Changed.ps1 differs.'
-            'tools/shared/Mine.ps1 is only in PSComplexity.'
-            'tools/shared/Theirs.ps1 is only in PSMutant.'
+            'Changed.ps1 differs.'
+            'Mine.ps1 is only in PSComplexity.'
+            'Theirs.ps1 is only in PSMutant.'
         )
     }
 
@@ -22,9 +23,9 @@ Describe 'Get-PSCxSharedToolFault' {
         Should-Be -Actual $faults.Count -Expected 0
     }
 
-    It 'does not call an empty folder the same as anything' {
-        Should-BeLikeString -Actual (Get-PSCxSharedToolFault -Ours @{} -Theirs @{}) -Expected '*no files in PSComplexity*'
-        Should-BeLikeString -Actual (Get-PSCxSharedToolFault -Ours @{ 'A.ps1' = 'a' } -Theirs @{}) -Expected '*no files in PSMutant*'
+    It 'does not call nothing the same as anything' {
+        Should-BeLikeString -Actual (Get-PSCxSharedToolFault -Ours @{} -Theirs @{}) -Expected '*no shared files in PSComplexity*'
+        Should-BeLikeString -Actual (Get-PSCxSharedToolFault -Ours @{ 'A.ps1' = 'a' } -Theirs @{}) -Expected '*no shared files in PSMutant*'
     }
 }
 
@@ -32,8 +33,13 @@ Describe 'Compare-PSCxSharedTool.ps1' {
     BeforeAll {
         $script:compare = Join-Path $script:repo 'tools/Compare-PSCxSharedTool.ps1'
         $script:other = Join-Path ([System.IO.Path]::GetTempPath()) "cxshared-$([guid]::NewGuid().ToString('N'))"
-        $null = New-Item -ItemType Directory -Path (Join-Path $script:other 'tools')
-        Copy-Item -LiteralPath (Join-Path $script:repo 'tools/shared') -Destination (Join-Path $script:other 'tools') -Recurse
+        foreach ($folder in 'tools', 'src', 'tests') { $null = New-Item -ItemType Directory -Path (Join-Path $script:other $folder) }
+        foreach ($folder in 'tools', 'src') {
+            Copy-Item -LiteralPath (Join-Path $script:repo "$folder/shared") -Destination (Join-Path $script:other $folder) -Recurse
+        }
+        foreach ($file in 'Link', 'Document') {
+            Copy-Item -LiteralPath (Join-Path $script:repo "tests/$file.Tests.ps1") -Destination (Join-Path $script:other 'tests')
+        }
     }
     AfterAll { Remove-Item -LiteralPath $script:other -Recurse -Force }
 
@@ -42,8 +48,19 @@ Describe 'Compare-PSCxSharedTool.ps1' {
         Add-Content -LiteralPath (Join-Path $script:other 'tools/shared/CiJobs.ps1') -Value '# changed'
         $null = New-Item -ItemType Directory -Path (Join-Path $script:other 'tools/shared/sub')
         Set-Content -LiteralPath (Join-Path $script:other 'tools/shared/sub/New.ps1') -Value '# new'
+        Add-Content -LiteralPath (Join-Path $script:other 'src/shared/Link.ps1') -Value '# changed'
+        Add-Content -LiteralPath (Join-Path $script:other 'tests/Link.Tests.ps1') -Value '# changed'
+        Remove-Item -LiteralPath (Join-Path $script:other 'tests/Document.Tests.ps1')
+        # A test that only happens to be in both is not shared.
+        Set-Content -LiteralPath (Join-Path $script:other 'tests/Layering.Tests.ps1') -Value '# other'
         $faults = & $script:compare -OtherRoot $script:other
-        Should-BeCollection -Actual $faults -Expected @('tools/shared/CiJobs.ps1 differs.', 'tools/shared/sub/New.ps1 is only in PSMutant.')
+        Should-BeCollection -Actual $faults -Expected @(
+            'src/shared/Link.ps1 differs.'
+            'tests/Document.Tests.ps1 is only in PSComplexity.'
+            'tests/Link.Tests.ps1 differs.'
+            'tools/shared/CiJobs.ps1 differs.'
+            'tools/shared/sub/New.ps1 is only in PSMutant.'
+        )
     }
 
     It 'refuses a checkout that is not there' {
@@ -51,10 +68,12 @@ Describe 'Compare-PSCxSharedTool.ps1' {
     }
 }
 
-Describe 'tools/shared' {
+Describe '<_>/shared' -ForEach 'tools', 'src' {
+    BeforeAll { $script:shared = Join-Path $script:repo "$_/shared" }
+
     It 'names no function of either module' {
         # Such a call works here and fails in the other repository, where the function does not exist.
-        $files = @(Get-ChildItem -LiteralPath (Join-Path $script:repo 'tools/shared') -Recurse -File)
+        $files = @(Get-ChildItem -LiteralPath $script:shared -Recurse -File)
         Should-BeGreaterThan -Actual $files.Count -Expected 0
         $named = @($files | Select-String -Pattern '-(PSCx|PSMutant|PSComplexity|PSMutation)', '\$script:PS')
         Should-Be -Actual $named.Count -Expected 0 -Because "of $($named -join '; ')"
@@ -62,15 +81,16 @@ Describe 'tools/shared' {
 
     It 'calls only its own functions, PowerShell''s commands and gh' {
         # The rest are found here because something outside the folder happened to load them.
-        $trees = @(Get-ChildItem -LiteralPath (Join-Path $script:repo 'tools/shared') -Recurse -File -Filter *.ps1 | ForEach-Object {
+        $trees = @(Get-ChildItem -LiteralPath $script:shared -Recurse -File -Filter *.ps1 | ForEach-Object {
                 [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$null) })
         $own = @($trees | ForEach-Object { $_.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true) }).Name
         $called = @($trees | ForEach-Object { $_.FindAll({ $args[0] -is [System.Management.Automation.Language.CommandAst] }, $true) } |
                 ForEach-Object { $_.GetCommandName() } | Where-Object { $_ } | Sort-Object -Unique)
         # Both kinds were found, so an empty answer below means something.
         @($called | Where-Object { $_ -in $own }).Count | Should-BeGreaterThan 0
-        $called | Should-ContainCollection 'Where-Object'
-        $foreign = @($called | Where-Object { $_ -notin $own -and $_ -ne 'gh' -and -not (Get-Command -Name $_ -CommandType Cmdlet -ErrorAction Ignore) })
+        $called | Should-ContainCollection 'ForEach-Object'
+        # Get-CimInstance exists on Windows only, where the function that calls it is used.
+        $foreign = @($called | Where-Object { $_ -notin $own -and $_ -notin 'gh', 'Get-CimInstance' -and -not (Get-Command -Name $_ -CommandType Cmdlet -ErrorAction Ignore) })
         ($foreign -join ', ') | Should-Be ''
     }
 }

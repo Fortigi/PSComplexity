@@ -6,7 +6,7 @@
 
 BeforeAll {
     $src = Join-Path (Split-Path -Parent $PSScriptRoot) 'src'
-    foreach ($f in Get-ChildItem $src -Filter *.ps1) { . $f.FullName }
+    foreach ($f in Get-ChildItem $src -Filter *.ps1 -Recurse) { . $f.FullName }
 
     function script:ParseDiff {
         param([string[]]$Line)

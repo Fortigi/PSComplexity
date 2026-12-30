@@ -11,9 +11,11 @@
 . (Join-Path -Path $PSScriptRoot -ChildPath 'shared/Release.ps1')
 . (Join-Path -Path $PSScriptRoot -ChildPath 'shared/CiJobs.ps1')
 . (Join-Path -Path $PSScriptRoot -ChildPath 'shared/ProcessState.ps1')
+. (Join-Path -Path $PSScriptRoot -ChildPath 'shared/OlderHost.ps1')
 
 function Get-PSCxSharedToolFault {
-    # Every way tools/shared here and in PSMutant are not the same folder. Each side is file name -> text.
+    # Every way the shared files here and in PSMutant are not the same. Each side is file name -> text, by
+    # the name from the top of the repository.
     [OutputType([string[]])]
     [CmdletBinding()]
     param(
@@ -21,13 +23,13 @@ function Get-PSCxSharedToolFault {
         [Parameter(Mandatory)] [AllowEmptyCollection()] [System.Collections.IDictionary]$Theirs
     )
     # Without this, two empty folders, or two that were not found, would count as the same.
-    if ($Ours.Count -eq 0) { return [string[]]@('tools/shared holds no files in PSComplexity, so nothing was compared.') }
-    if ($Theirs.Count -eq 0) { return [string[]]@('tools/shared holds no files in PSMutant, so nothing was compared.') }
+    if ($Ours.Count -eq 0) { return [string[]]@('There are no shared files in PSComplexity, so nothing was compared.') }
+    if ($Theirs.Count -eq 0) { return [string[]]@('There are no shared files in PSMutant, so nothing was compared.') }
     return [string[]]@(foreach ($name in @($Ours.Keys) + @($Theirs.Keys) | Sort-Object -Unique -CaseSensitive) {
-            if ($name -cnotin $Theirs.Keys) { "tools/shared/$name is only in PSComplexity." }
-            elseif ($name -cnotin $Ours.Keys) { "tools/shared/$name is only in PSMutant." }
+            if ($name -cnotin $Theirs.Keys) { "$name is only in PSComplexity." }
+            elseif ($name -cnotin $Ours.Keys) { "$name is only in PSMutant." }
             # Case counts, and line endings do not: those are the checkout's business.
-            elseif (($Ours[$name] -replace "`r`n", "`n") -cne ($Theirs[$name] -replace "`r`n", "`n")) { "tools/shared/$name differs." }
+            elseif (($Ours[$name] -replace "`r`n", "`n") -cne ($Theirs[$name] -replace "`r`n", "`n")) { "$name differs." }
         })
 }
 
@@ -311,15 +313,6 @@ function Get-PSCxTestRunError {
         })
 }
 
-function Test-PSCxChildStarted {
-    # Whether a compatibility leg's child process got as far as running our code, by the line it prints
-    # first. Without that line the host crashed, and nothing is known about this module.
-    [OutputType([bool])]
-    [CmdletBinding()]
-    param([Parameter(Mandatory)] [AllowEmptyCollection()] [AllowNull()] [AllowEmptyString()] [object[]]$Output)
-    return @($Output | Where-Object { [string]$_ -match '^STARTED ' }).Count -gt 0
-}
-
 function Get-PSCxPesterLegFault {
     # Why one leg of the Pester compatibility gate failed, or $null when it passed. The exit codes are
     # the child's own, and only one of the causes is about this module.
@@ -328,12 +321,13 @@ function Get-PSCxPesterLegFault {
     param(
         [Parameter(Mandatory)] [string]$Version,
         [Parameter(Mandatory)] [int]$ExitCode,
-        [Parameter(Mandatory)] [AllowEmptyCollection()] [AllowNull()] [AllowEmptyString()] [object[]]$Output
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [AllowNull()] [AllowEmptyString()] [object[]]$Output,
+        # The child runs on the PowerShell that runs the gate.
+        [string]$HostVersion = $PSVersionTable.PSVersion
     )
     if ($ExitCode -eq 0) { return $null }
-    if (-not (Test-PSCxChildStarted -Output $Output)) {
-        return "Pester ${Version}: PowerShell ended with exit code $ExitCode before it ran a line, so nothing was proven. Not a module failure."
-    }
+    $start = Get-GateHostStartFault -Version $HostVersion -ExitCode $ExitCode -Output $Output
+    if ($start) { return "Pester ${Version}: $start" }
     switch ($ExitCode) {
         2 { return "Pester ${Version}: unusable on this PowerShell; the gate could not run." }
         3 { return "Pester ${Version}: not installed; the gate could not run." }
@@ -352,13 +346,8 @@ function Get-PSCxSuiteLegFault {
         [Parameter(Mandatory)] [int]$ExitCode,
         [Parameter(Mandatory)] [AllowEmptyCollection()] [AllowNull()] [AllowEmptyString()] [object[]]$Output
     )
-    if (-not (Test-PSCxChildStarted -Output $Output)) {
-        return "PowerShell ${Version}: it ended with exit code $ExitCode before it ran a line of the suite, so nothing was proven. Not a module failure."
-    }
-    # The folder a runtime is in says which version it should be, not which one it is.
-    if (@($Output | Where-Object { [string]$_ -ceq "STARTED $Version" }).Count -eq 0) {
-        return "PowerShell ${Version}: the PowerShell that ran is another version ($(@($Output | Where-Object { [string]$_ -match '^STARTED ' })[0])), so nothing was proven. Delete the downloaded runtimes and run again."
-    }
+    $start = Get-GateHostStartFault -Version $Version -ExitCode $ExitCode -Output $Output
+    if ($start) { return "PowerShell ${Version}: $start" }
     if ($ExitCode -eq 0) {
         # A test that ends the process also gives exit code 0. The child writes this line after the last test.
         if (@($Output | Where-Object { [string]$_ -match '^  PowerShell \S+: \d+ tests passed' }).Count -gt 0) { return $null }

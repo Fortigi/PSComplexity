@@ -187,25 +187,6 @@ function Install-PSCxRuntime {
     return $exe
 }
 
-function Copy-PSCxPesterForOlderHost {
-    # A copy of an installed Pester that PowerShell 7.0 to 7.3 can load. Returns its manifest's path.
-    [OutputType([string])]
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)] [string]$ModuleBase,
-        [Parameter(Mandatory)] [string]$Destination
-    )
-    $builds = Join-Path $Destination 'bin'
-    Copy-Item -LiteralPath $ModuleBase -Destination $Destination -Recurse
-    foreach ($build in 'net8.0', 'net462') {
-        if (-not (Test-Path -LiteralPath (Join-Path (Join-Path $builds $build) 'Pester.dll'))) {
-            throw "Pester at $ModuleBase has no $build build, so its suite cannot run on PowerShell 7.0 to 7.3 in this way. Look at which builds that version ships."
-        }
-    }
-    Copy-Item -LiteralPath (Join-Path (Join-Path $builds 'net462') 'Pester.dll') -Destination (Join-Path (Join-Path $builds 'net8.0') 'Pester.dll') -Force
-    return (Join-Path $Destination 'Pester.psd1')
-}
-
 function Invoke-PSCxSuiteChild {
     # The whole suite in one PowerShell: its Output, its ExitCode and the names of the tests that Passed.
     [OutputType([pscustomobject])]
@@ -337,7 +318,7 @@ try {
     # fixture, so a leg reports a disagreement between hosts and never a disagreement about which
     # corpus was measured.
     $expected = Get-PSCxFixtureRow -Path $srcDir
-    $olderPester = Copy-PSCxPesterForOlderHost -ModuleBase $installed.ModuleBase -Destination (Join-Path $root 'pester')
+    $olderPester = Copy-GatePesterForOlderHost -ModuleBase $installed.ModuleBase -Destination (Join-Path $root 'pester')
     Write-Output "Proving $(@($Version).Count) PowerShell version(s) against $(@($expected -split "`n").Count) measured rows."
 
     # The suite on this host first: a test that passes here has to pass on every other version.
@@ -375,12 +356,8 @@ try {
             # fault is the platform's and saying otherwise sends the reader to the wrong file. It is
             # still a FAULT rather than a skip: a leg that cannot run is a version that is not
             # proven, and passing over it would be a green gate covering less than it claims.
-            if (-not (Test-PSCxChildStarted -Output $out)) {
-                $faults.Add("PowerShell ${v}: the host would not start on this platform, so nothing was proven. Not a module failure.")
-            }
-            else {
-                $faults.Add("PowerShell ${v}: this module does not behave correctly on it.")
-            }
+            $start = Get-GateHostStartFault -Version $v -ExitCode $code -Output $out
+            $faults.Add("PowerShell ${v}: $($start ? $start : 'this module does not behave correctly on it.')")
             # The suite would only repeat it, with hundreds of failures.
             continue
         }

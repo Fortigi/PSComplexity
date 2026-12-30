@@ -24,7 +24,7 @@ BeforeAll {
     # One entry per file-to-file RELATIONSHIP, not per call site. Adding a call between two files
     # that already have an edge is free; adding the first one is a decision.
     $script:allowedEdges = @(
-        # Path.ps1 says what a file is called, whoever wrote its name, and reaches nothing. Every file
+        # Path.ps1 says what a file is called, whoever wrote its name, and reaches only Link.ps1. Every file
         # that takes a path in from outside asks it, so that two of them cannot spell one file two ways.
         'AnalyzerRule.ps1 -> Path.ps1'
         'BaselineFile.ps1 -> Path.ps1'
@@ -33,6 +33,15 @@ BeforeAll {
         'Markdown.ps1 -> Path.ps1'
         'Measure-PSComplexity.ps1 -> Path.ps1'
         'Scan.ps1 -> Path.ps1'
+
+        # src/shared is the same in PSMutant, so it reaches nothing outside itself. Link.ps1 says where a
+        # path really leads; Document.ps1 writes every file, and a file name as a URI.
+        'Change.ps1 -> Link.ps1'
+        'Path.ps1 -> Link.ps1'
+        'BaselineFile.ps1 -> Document.ps1'
+        'Markdown.ps1 -> Document.ps1'
+        'Measure-PSComplexity.ps1 -> Document.ps1'
+        'Report.ps1 -> Document.ps1'
 
         # Ast.ps1 is the shared foundation: which units exist, which one owns a node, how deeply
         # it is nested. Both metrics ask it those questions and it asks them nothing back. This
@@ -188,7 +197,7 @@ Describe 'the dependency graph in src/' {
         ($remaining -join ', ') | Should-Be ''
     }
 
-    It 'keeps Report.ps1 a sink' {
+    It 'keeps Report.ps1 a sink, but for the writing of a document' {
         # Stated separately from the allowlist because it is the reason this file exists now. The
         # allowlist would permit a Report.ps1 edge the moment somebody added one and updated the
         # list; this says the direction is a design decision, not a bookkeeping entry.
@@ -196,7 +205,7 @@ Describe 'the dependency graph in src/' {
         # A serialiser that reached back into measurement would be deciding what a number means
         # while claiming only to write it down.
         $fromReport = @((Get-FileEdge -Asts (Get-SrcAst)) | Where-Object { $_ -like 'Report.ps1 -> *' })
-        ($fromReport -join '; ') | Should-Be ''
+        ($fromReport -join '; ') | Should-Be 'Report.ps1 -> Document.ps1'
     }
 }
 
@@ -372,7 +381,7 @@ Describe 'what keeps the two compatibility gates independent' {
         # Parsed, not grepped. "Pester" appears in the prose of several headers, and a comment
         # naming a command is not a call -- the distinction this test turns on.
         $srcDir = Join-Path (Split-Path -Parent $PSScriptRoot) 'src'
-        $calls = foreach ($f in Get-ChildItem -LiteralPath $srcDir -Filter *.ps1) {
+        $calls = foreach ($f in Get-ChildItem -LiteralPath $srcDir -Filter *.ps1 -Recurse) {
             $ast = [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$null)
             foreach ($c in $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.CommandAst] }, $true)) {
                 $name = $c.GetCommandName()

@@ -12,7 +12,8 @@ All notable changes to PSComplexity are documented here. Format follows
 **The metric version is now 4, so a committed baseline has to be written again.** The gate refuses a
 baseline recorded against version 3, and `-CompareTo` a report from it. Update the module, run the gate once
 with `-UpdateBaseline` before you change any code, and review the diff. If you use `-CompareTo`, make a new
-report with this version first. Without a baseline and without `-CompareTo` there is nothing to do.
+report with this version first. Without a baseline and without `-CompareTo` there is usually nothing
+to do; the next paragraph names the exception.
 
 **`ForEach-Object` and `Where-Object` also score with their module name in front.** Written as
 `Microsoft.PowerShell.Core\ForEach-Object` they counted for nothing, so such a loop scored lower than the same
@@ -43,7 +44,7 @@ Actions, one file that did not parse meant that there was no report at all. The 
 **`-UpdateBaseline` no longer writes a baseline that the gate then refuses.** That happened when overloads of a
 method, or two functions of one name in a file, were over a ceiling. The update now stops, names all of them
 and says what to do: accept each overload in the code, or rename one of the functions. The editor rule
-ignores such an entry too, as the gate does.
+no longer lets such an entry excuse a unit; the gate refuses the file.
 
 ## [0.8.4] - 2026-12-30
 

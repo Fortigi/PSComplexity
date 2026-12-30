@@ -27,14 +27,14 @@ Write-Output "  manifest: $($manifest.ModuleVersion)"
 # in the first and not the second imports cleanly and is silently missing its functions,
 # which cannot be fixed once published.
 $psm1 = Get-Content -LiteralPath (Join-Path $stage 'PSComplexity.psm1') -Raw
-$orphans = Get-ChildItem -LiteralPath (Join-Path $stage 'src') -Filter *.ps1 |
+$orphans = Get-ChildItem -LiteralPath (Join-Path $stage 'src') -Filter *.ps1 -Recurse |
     Where-Object { $psm1 -notmatch [regex]::Escape($_.Name) } |
     ForEach-Object { $_.Name }
 if ($orphans) {
     throw ("These files ship in the package but are never dot-sourced by PSComplexity.psm1: " +
         ($orphans -join ', '))
 }
-Write-Output "  all $((Get-ChildItem -LiteralPath (Join-Path $stage 'src') -Filter *.ps1).Count) shipped src files are dot-sourced"
+Write-Output "  all $((Get-ChildItem -LiteralPath (Join-Path $stage 'src') -Filter *.ps1 -Recurse).Count) shipped src files are dot-sourced"
 
 # --- 2b. the report schema ships, and parses ----------------------------------------------
 # It is a public artifact: the format a consumer validates our report against. Left behind in

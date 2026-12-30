@@ -352,5 +352,5 @@ function Write-PSCxBaselineFile {
         $u.file = Get-PSCxRelativePath -Path (Get-PSCxFullPath -Path $u.file -Root $root) -Root $against -PathComparison $PathComparison
     }
     $document.units = @($document.units | Sort-Object file, unit)
-    Save-PSCxDocument -Path $Path -Document $document
+    Save-SharedDocument -Path $Path -Document $document
 }

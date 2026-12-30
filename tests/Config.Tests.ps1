@@ -8,7 +8,7 @@
 BeforeAll {
     $script:PathCmp = $IsLinux ? [System.StringComparison]::Ordinal : [System.StringComparison]::OrdinalIgnoreCase
     $src = Join-Path (Split-Path -Parent $PSScriptRoot) 'src'
-    foreach ($f in Get-ChildItem $src -Filter *.ps1) { . $f.FullName }
+    foreach ($f in Get-ChildItem $src -Filter *.ps1 -Recurse) { . $f.FullName }
     $script:schemaPath = Join-Path (Split-Path -Parent $PSScriptRoot) 'schemas/v1/config.schema.json'
 
     # A root and a config directory that need not exist: nothing here reads them.

@@ -36,12 +36,15 @@ src/InlineAccept.ps1           acceptances written in the code (#165): which uni
                                a declaration excuses, and why one excuses none. Pure: text, tokens
                                and the unit table. Do not START a comment in src/ with the marker
                                it reads -- the self-gate would read it as a declaration.
+src/shared/Link.ps1            where a path leads: every link in it followed as the system does it.
+src/shared/Document.ps1        writing a file a caller asked for, and a file name as SARIF's URI.
+                               Both files are the same, byte for byte, in PSMutant.
 src/Path.ps1                   what a file is called, whoever wrote its name: the one form a path is
                                turned into as it comes in, and whether two names are one file. A
                                record is named by the path the caller took, a change is MATCHED by
                                the real path behind links; keep the two apart, or gating through a
                                link would rename every entry in that project's baseline. Reaches
-                               nothing; read a path anywhere else and #231 is back.
+                               only shared/Link.ps1; read a path anywhere else and #231 is back.
 src/Diff.ps1                   changed lines from a unified diff (#168): the `+++` and `@@` headers,
                                and which unit owns each changed line. Pure: text and a span table.
 src/Change.ps1                 which files a run is about: what -ChangedFile or -ChangedDiff names, less
@@ -61,10 +64,10 @@ src/Scan.ps1                   the scan: paths in, measured units out, as data. 
 src/Measure-PSComplexity.ps1   the two public projections over the scan: Measure-PSComplexity
                                and Test-PSComplexity. Wiring, and nothing else.
 src/Report.ps1                 the two published formats -- our JSON report and SARIF -- and
-                               the two functions that touch a file.
+                               reading a JSON document back.
 src/Markdown.ps1               the Markdown summary (#167): hotspots, per-file totals, the
                                gate's breaches, a comparison with a previous report. Renders what
-                               the scan and the gate decided; Report.ps1 writes the file.
+                               the scan and the gate decided.
 src/AnalyzerRule.ps1           the editor rule (#163): one file's findings with the gate's verdict,
                                for rules/PSComplexity.Rules.psm1 -- the thin PSScriptAnalyzer rule
                                module that ships in the package and calls it through module scope.
@@ -107,7 +110,8 @@ and expensive to rebuild, and because each one has already earned its keep.
   nobody reviewing the second is looking at the first.
 
   Two directions are design decisions rather than bookkeeping. `Ast.ps1` is the shared foundation
-  and knows nothing about metrics; `Report.ps1` is a **sink**, asserted separately, because a
+  and knows nothing about metrics; `Report.ps1` is a **sink** that reaches only
+  `shared/Document.ps1`, asserted separately, because a
   serialiser that reached back into measurement would be deciding what a number MEANS while
   claiming only to write it down.
 

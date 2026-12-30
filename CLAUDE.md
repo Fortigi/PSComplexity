@@ -121,9 +121,9 @@ More: [policy and changes](docs/decisions/policy-and-changes.md).
 - Schemas: validate the report **file**, not a parsed object. `Test-Json` ignores `not`; write a forbidden
   property as `false`. Prefer a type union to `oneOf`. Extra properties stay allowed in the report;
   `schemaVersion` moves only when a field changes meaning or disappears. A test pins the field list.
-- `ConvertTo-Json` cuts off below its depth without an error. Write documents through `Save-PSCxDocument`,
+- `ConvertTo-Json` cuts off below its depth without an error. Write documents through `Save-SharedDocument`,
   which refuses one that was cut off.
-- `Save-PSCxText` writes every file, and resolves the path through PowerShell: .NET does not follow
+- `Save-SharedText` writes every file, and resolves the path through PowerShell: .NET does not follow
   `Set-Location`. Write documents before reporting an error, which may end the command.
 - The module checks a config itself, because `Test-Json` words its messages differently per PowerShell; a
   test holds those checks and `schemas/v1/config.schema.json` to the same answers.
@@ -134,7 +134,7 @@ More: [input and reports](docs/decisions/input-and-reports.md).
 
 - `tests/Layering.Tests.ps1` lists every file-to-file call in `src/`. A new pair needs an entry there, one
   that is gone must leave the list, and the graph has no cycles. `Ast.ps1` knows nothing about metrics;
-  `Report.ps1` calls back into nothing.
+  `Report.ps1` calls only `shared/Document.ps1`.
 - A function belongs where the thing it consults lives, not where it is called. `Ast.ps1` answers what the
   parent chain looks like relative to a unit; it is not a place for helpers.
 - A new `src/*.ps1` goes in the list in `PSComplexity.psm1`. Keep that list: no `NestedModules`, no classes.
@@ -208,8 +208,9 @@ More: [mutation and tests](docs/decisions/mutation-and-tests.md).
 
 - Every gate is a committed script in `tools/`, and running it by hand is the same as passing it. Its pass or
   fail decision is a tested function in `tools/ReleaseDecisions.ps1` or `tools/shared/`.
-- `tools/shared/` is the same, byte for byte, in PSMutant. Change a file there in both, one pull request
-  each. Its names start with `Gate`, and it calls nothing outside the folder.
+- `tools/shared/`, `src/shared/` and `tests/<name>.Tests.ps1` of each file in `src/shared/` are the same, byte
+  for byte, in PSMutant. Change one there too, one pull request each. Names start with `Gate` in `tools/shared/`
+  and with `Shared` in `src/shared/`; both folders call nothing outside themselves.
 - Versions and lint paths come from `.github/pins.env`, never inline. Action SHAs are pinned per workflow,
   with the version in a comment.
 - Exclude a lint rule by name with a reason, never by severity. There is no `-Severity` filter.
@@ -240,13 +241,14 @@ More: [gates and CI](docs/decisions/gates-and-ci.md).
 | `Scan` | paths in, measured units out; the metric version. The only file that talks to all metric files |
 | `Ast` | unit discovery, which unit owns a node, nesting. Pure |
 | `Cyclomatic`, `Cognitive`, `Size` | the two metrics and lines of code |
+| `shared/Link`, `shared/Document` | where a path leads; writing a file, and a name as SARIF's URI. The same in PSMutant |
 | `Path` | what a file is called, and whether two names are one file |
 | `Change` | which files a run is about, and changes it should have read and did not. Asked by the scan, the commands and the editor rule; never scans |
 | `Diff` | changed lines from a unified diff. Pure |
 | `Policy`, `InlineAccept` | who is excused and on what terms; acceptances written in the code. Pure |
 | `BaselineFile` | reads and writes the baseline |
 | `Config`, `ConfigFile` | what a `.pscomplexity.json` means (pure); finding it, never outside the repository, and reading it |
-| `Report`, `Markdown` | JSON and SARIF, and the file access; the Markdown summary |
+| `Report`, `Markdown` | JSON and SARIF, and reading a document back; the Markdown summary |
 | `AnalyzerRule` | one file's findings for the editor rule in `rules/`. Applies the policy, never refuses |
 
 Keep deciding and file access in separate files, as with `Policy` and `BaselineFile`. `schemas/v1/` holds
