@@ -444,15 +444,18 @@ Describe 'the real path of a file (#244)' {
 Describe 'a link that names a volume by its id' {
     # Any junction can be made that way, and a mounted folder always is. Windows only.
     It 'turns <Target> into <Path>' -ForEach @(
-        @{ Target = 'Volume{1-a}\src\a'; Path = 'D:\src\a' }
-        @{ Target = 'Volume{1-a}\'; Path = 'D:\' }
-        @{ Target = '\\?\Volume{1-a}\src'; Path = 'D:\src' }
+        @{ Target = 'Volume{0123abcd-0000-11AA-8f00-0123456789ab}\src\a'; Path = 'D:\src\a' }
+        @{ Target = 'Volume{0123abcd-0000-11AA-8f00-0123456789ab}\'; Path = 'D:\' }
+        @{ Target = '\\?\Volume{0123abcd-0000-11AA-8f00-0123456789ab}\src'; Path = 'D:\src' }
         # No letter: only its id names it.
-        @{ Target = 'Volume{2-b}\src'; Path = '\\?\Volume{2-b}\src' }
-        @{ Target = 'C:\Volume{1-a}\src'; Path = 'C:\Volume{1-a}\src' }
+        @{ Target = 'Volume{99999999-0000-11AA-8f00-0123456789ab}\src'; Path = '\\?\Volume{99999999-0000-11AA-8f00-0123456789ab}\src' }
+        @{ Target = 'C:\Volume{0123abcd-0000-11AA-8f00-0123456789ab}\src'; Path = 'C:\Volume{0123abcd-0000-11AA-8f00-0123456789ab}\src' }
         @{ Target = '..\src'; Path = '..\src' }
+        # A folder of that name, which a relative target can lead to.
+        @{ Target = 'Volume{old}\src'; Path = 'Volume{old}\src' }
+        @{ Target = 'Volume{0123abcd-0000-11AA-0123456789ab}\src'; Path = 'Volume{0123abcd-0000-11AA-0123456789ab}\src' }
     ) {
-        Mock Get-PSCxVolumeLetter { $Volume -eq '\\?\Volume{1-a}\' ? 'D:' : $null }
+        Mock Get-PSCxVolumeLetter { $Volume -eq '\\?\Volume{0123abcd-0000-11AA-8f00-0123456789ab}\' ? 'D:' : $null }
         Resolve-PSCxVolumeTarget -Target $Target | Should-Be $Path
     }
 
@@ -467,6 +470,18 @@ Describe 'a link that names a volume by its id' {
         Get-PSCxVolumeLetter -Volume '\\?\Volume{1}\' | Should-Be 'D:'
         Get-PSCxVolumeLetter -Volume '\\?\Volume{2}\' | Should-BeFalsy
         Get-PSCxVolumeLetter -Volume '\\?\Volume{3}\' | Should-BeFalsy
+    }
+
+    It 'says what it asked, and what to do, when Windows gives no answer' {
+        Set-Item -Path function:Get-CimInstance -Value {
+            [CmdletBinding()] param([Parameter(ValueFromRemainingArguments)] $Question)
+            Write-Error "Access denied ($Question)"
+        }
+        # An error that does not stop by itself would otherwise pass for a volume without a letter. Not
+        # through Should-Throw, which makes every error stop.
+        $ErrorActionPreference = 'Continue'
+        $said = try { Get-PSCxVolumeLetter -Volume '\\?\Volume{1}\' } catch { $_.Exception.Message }
+        $said | Should-BeLikeString 'Cannot ask Windows which drive letter ''\\`?\Volume{1}\'' has.*Name the path and the changed files by their real path*Access denied*'
     }
 
     It 'follows one <Case> on this disk' -Skip:(-not $IsWindows) -ForEach @(@{ Case = 'by its letter' }, @{ Case = 'without a letter' }) {
@@ -574,9 +589,10 @@ Describe 'a link whose target has .. in it (#277)' {
 
     Context 'on this disk' {
         BeforeDiscovery {
-            # Windows makes a symbolic link only for an administrator or in developer mode.
+            # Windows makes a symbolic link only for an administrator or in developer mode. cmd hides the message
+            # when it cannot: hidden by PowerShell, it is an error that stops this file on 7.0 and 7.1.
             $probe = Join-Path ([System.IO.Path]::GetTempPath()) "cxlink-$([System.Guid]::NewGuid().ToString('N'))"
-            if ($IsWindows) { cmd /c mklink /D $probe . *> $null }
+            if ($IsWindows) { cmd /c "mklink /D ""$probe"" . >nul 2>&1" }
             $canLink = -not $IsWindows -or (Test-Path -LiteralPath $probe)
             if ($IsWindows -and $canLink) { [System.IO.Directory]::Delete($probe) }
         }

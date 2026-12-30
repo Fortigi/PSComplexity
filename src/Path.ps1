@@ -144,10 +144,11 @@ function Resolve-PSCxVolumeTarget {
     # A link target on Windows as a path. One that names a volume by its id (mountvol shows them) comes from
     # Get-Item without the \\?\ in front, and so looks like a relative path. It gets its drive letter, because
     # that is how every other path names the volume; one without a letter keeps the id.
+    # Only a real id counts: a relative target can lead to a folder that is called Volume{old}.
     [OutputType([string])]
     [CmdletBinding()]
     param([Parameter(Mandatory)] [string]$Target)
-    if ($Target -notmatch '^(?:\\\\\?\\)?(Volume\{[^\\]+\}\\)(.*)$') { return $Target }
+    if ($Target -notmatch '^(?:\\\\\?\\)?(Volume\{[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\}\\)(.*)$') { return $Target }
     $volume, $rest = ('\\?\' + $Matches[1]), $Matches[2]
     $letter = Get-PSCxVolumeLetter -Volume $volume
     return ($letter ? "$letter\" : $volume) + $rest
@@ -158,7 +159,11 @@ function Get-PSCxVolumeLetter {
     [OutputType([string])]
     [CmdletBinding()]
     param([Parameter(Mandatory)] [string]$Volume)
-    foreach ($v in Get-CimInstance -ClassName Win32_Volume -Property DeviceID, DriveLetter) {
+    try { $all = Get-CimInstance -ClassName Win32_Volume -Property DeviceID, DriveLetter -ErrorAction Stop }
+    catch {
+        throw "Cannot ask Windows which drive letter '$Volume' has. A link names that volume by its id. Name the path and the changed files by their real path, not through the link. Windows says: $($_.Exception.Message)"
+    }
+    foreach ($v in $all) {
         if ($v.DeviceID -eq $Volume) { return $v.DriveLetter }
     }
 }

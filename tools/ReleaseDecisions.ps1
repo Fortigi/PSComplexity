@@ -20,7 +20,7 @@ function Get-PSCxSharedToolFault {
         [Parameter(Mandatory)] [AllowEmptyCollection()] [System.Collections.IDictionary]$Ours,
         [Parameter(Mandatory)] [AllowEmptyCollection()] [System.Collections.IDictionary]$Theirs
     )
-    # Two empty folders are equal, and so are two that were not found.
+    # Without this, two empty folders, or two that were not found, would count as the same.
     if ($Ours.Count -eq 0) { return [string[]]@('tools/shared holds no files in PSComplexity, so nothing was compared.') }
     if ($Theirs.Count -eq 0) { return [string[]]@('tools/shared holds no files in PSMutant, so nothing was compared.') }
     return [string[]]@(foreach ($name in @($Ours.Keys) + @($Theirs.Keys) | Sort-Object -Unique -CaseSensitive) {
