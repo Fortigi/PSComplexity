@@ -504,8 +504,9 @@ Describe 'the SARIF log' {
         # by accident and the test passes whatever the fingerprint is built from.
         $r = @($script:sarif.runs[0].results |
                 Where-Object { $_.partialFingerprints.psComplexityUnit -like '*Invoke-Hot' })[0]
-        $r.partialFingerprints.psComplexityUnit |
-            Should-Be "$($r.locations[0].physicalLocation.artifactLocation.uri)|Invoke-Hot"
+        # Against the measured name, not the uri: on Windows the uri of a full path starts with file:///.
+        $file = @(Measure-PSComplexity -Path (Join-Path $script:work 'hot.ps1'))[0].File
+        $r.partialFingerprints.psComplexityUnit | Should-Be "$file|Invoke-Hot"
     }
 
     It 'encodes the file in the uri and leaves the fingerprint alone (#289)' {
