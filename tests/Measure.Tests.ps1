@@ -2014,6 +2014,32 @@ Describe 'every path is read the same way, wherever the gate runs (#231, #236, #
         In244 '.' { Test-PSComplexity @script:gate244 -Path $Path -ChangedFile $Changed } | Should-BeFalse
     }
 
+    It 'judges a file behind a symbolic link with .. in its target, from either side (#277)' {
+        # The bad file is only where this system looks, so a gate that follows the link its own way reads the
+        # good one, or none.
+        $root = Join-Path $script:d244 'dots'
+        $opened, $other = $IsWindows ? ('x', 'real/x') : ('real/x', 'x')
+        New-Item -ItemType Directory -Path (Join-Path $root 'real/deep'), (Join-Path $root 'real/x'), (Join-Path $root 'x') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $root "$opened/a.ps1") -Value 'function Get-Bad($a) { if ($a) { if ($a -gt 1) { 1 } } }'
+        Set-Content -LiteralPath (Join-Path $root "$other/a.ps1") -Value 'function Get-Good { 1 }'
+        foreach ($link in @{ Name = 'hop'; Target = 'real/deep' }, @{ Name = 'dotted'; Target = 'hop/../x' }) {
+            $path = [System.IO.Path]::GetFullPath((Join-Path $root $link.Name))
+            if ($IsWindows) { cmd /c mklink /D $path $link.Target.Replace('/', '\') *> $null }
+            else { New-Item -ItemType SymbolicLink -Path $path -Target $link.Target | Out-Null }
+        }
+        if (-not (Test-Path -LiteralPath (Join-Path $root 'dotted'))) { Set-ItResult -Skipped -Because 'this account cannot make a symbolic link' }
+        In244 'dots' { Test-PSComplexity @script:gate244 -Path ./dotted -ChangedFile "$opened/a.ps1" } | Should-BeFalse
+        In244 'dots' { Test-PSComplexity @script:gate244 -Path "./$opened" -ChangedFile 'dotted/a.ps1' } | Should-BeFalse
+    }
+
+    It 'judges a file behind a junction that names the volume by its id, from either side' -Skip:(-not $IsWindows) {
+        $full = [System.IO.Path]::GetFullPath((Join-Path $script:d244 'pkg'))
+        $id = (Get-CimInstance -ClassName Win32_Volume | Where-Object DriveLetter -EQ $full.Substring(0, 2)).DeviceID
+        cmd /c mklink /J ([System.IO.Path]::GetFullPath((Join-Path $script:d244 'byId'))) "$id$($full.Substring(3))" | Out-Null
+        In244 '.' { Test-PSComplexity @script:gate244 -Path ./byId -ChangedFile 'pkg/src/test.ps1' } | Should-BeFalse
+        In244 '.' { Test-PSComplexity @script:gate244 -Path ./pkg -ChangedFile 'byId/src/test.ps1' } | Should-BeFalse
+    }
+
     It 'refuses when the path or the change is given over a network share' -Skip:(-not $IsWindows) {
         # The drive's own share, which an administrator can read, as CI is. Elsewhere there is no share to ask.
         $full = [System.IO.Path]::GetFullPath((Join-Path $script:d244 'pkg'))
