@@ -2024,7 +2024,8 @@ Describe 'every path is read the same way, wherever the gate runs (#231, #236, #
         Set-Content -LiteralPath (Join-Path $root "$other/a.ps1") -Value 'function Get-Good { 1 }'
         foreach ($link in @{ Name = 'hop'; Target = 'real/deep' }, @{ Name = 'dotted'; Target = 'hop/../x' }) {
             $path = [System.IO.Path]::GetFullPath((Join-Path $root $link.Name))
-            if ($IsWindows) { cmd /c mklink /D $path $link.Target.Replace('/', '\') *> $null }
+            # cmd hides the message, because PowerShell 7.0 and 7.1 make an error of one they hide themselves.
+            if ($IsWindows) { cmd /c "mklink /D ""$path"" ""$($link.Target.Replace('/', '\'))"" >nul 2>&1" }
             else { New-Item -ItemType SymbolicLink -Path $path -Target $link.Target | Out-Null }
         }
         if (-not (Test-Path -LiteralPath (Join-Path $root 'dotted'))) { Set-ItResult -Skipped -Because 'this account cannot make a symbolic link' }

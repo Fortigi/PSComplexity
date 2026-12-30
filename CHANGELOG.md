@@ -5,6 +5,19 @@ All notable changes to PSComplexity are documented here. Format follows
 
 ## [Unreleased]
 
+## [0.8.4] - 2026-12-30
+
+### For consumers
+
+**On Windows, a folder called `Volume{...}` behind a symbolic link is no longer taken for a volume id.** A link
+whose target starts with such a folder, as in `Volume{old}\src`, was read as the name of a drive. With
+`-ChangedFile` or `-ChangedDiff` the gate then refused the changed file behind it. Only a real volume id counts now.
+
+**When Windows does not say which drive a link belongs to, the message says what to do.** A link can name its
+drive by an id, and the gate asks Windows for the letter. When that failed, the gate stopped with only
+Windows' own text, such as `Access denied`. It now names the volume and advises to write the path and the
+changed files without the link.
+
 ## [0.8.3] - 2026-12-30
 
 ### For consumers

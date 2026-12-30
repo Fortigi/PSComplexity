@@ -98,7 +98,7 @@ jobs:
             if (-not $body) { continue }
             # The search matches words, not titles, so only an exact title counts.
             $existing = gh issue list --state all --search "$title in:title" --json number,state,title --limit 100 |
-              ConvertFrom-Json | Where-Object { $_.title -eq $title } | Select-Object -First 1
+              ConvertFrom-Json | Where-Object { $_.title -ceq $title } | Select-Object -First 1
             if ($existing) {
               gh issue edit $existing.number --body $body
               if ($existing.state -eq 'CLOSED') { gh issue reopen $existing.number }
@@ -134,7 +134,7 @@ jobs:
           # The search matches words, not titles, and the match gets its body overwritten -- so only
           # an exact title counts.
           $existing = gh issue list --state all --search "$title in:title" --json number,state,title --limit 100 |
-            ConvertFrom-Json | Where-Object { $_.title -eq $title } | Select-Object -First 1
+            ConvertFrom-Json | Where-Object { $_.title -ceq $title } | Select-Object -First 1
           if ($existing) {
             gh issue edit $existing.number --body $body
             if ($existing.state -eq 'CLOSED') { gh issue reopen $existing.number }

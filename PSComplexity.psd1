@@ -1,6 +1,6 @@
 @{
     RootModule           = 'PSComplexity.psm1'
-    ModuleVersion        = '0.8.3'
+    ModuleVersion        = '0.8.4'
     GUID                 = '961aa886-4f8e-40c0-9d25-68fd4c52e69f'
     Author               = 'Fortigi'
     CompanyName          = 'Fortigi'
@@ -19,12 +19,12 @@
             Tags         = @('complexity', 'cyclomatic', 'cognitive', 'code-quality', 'ast', 'metrics', 'maintainability', 'lint', 'ci')
             LicenseUri   = 'https://github.com/Fortigi/PSComplexity/blob/main/LICENSE'
             ProjectUri   = 'https://github.com/Fortigi/PSComplexity'
-            ReleaseNotes = 'PSComplexity 0.8.3
+            ReleaseNotes = 'PSComplexity 0.8.4
 
-- On Windows, a changed file behind a symbolic link with .. in its target is matched to the right file.
-- On Windows, a changed file behind a junction that names its volume by an id is no longer passed over.
+- On Windows, a folder called Volume{...} behind a symbolic link is no longer taken for a volume id.
+- When Windows does not say which drive a link belongs to, the message says what to do.
 
-Full release notes: https://github.com/Fortigi/PSComplexity/releases/tag/v0.8.3'
+Full release notes: https://github.com/Fortigi/PSComplexity/releases/tag/v0.8.4'
         }
     }
 }

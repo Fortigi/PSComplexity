@@ -595,7 +595,8 @@ and expensive to rebuild, and because each one has already earned its keep.
   file there in both, with one pull request each. The names in it start with `Gate` and belong to
   neither module, and nothing in it calls a function from outside the folder. `ReleaseDecisions.ps1`
   loads it, except the two files that only one script needs. The weekly `pin-freshness.yml` compares
-  the two folders with `tools/Compare-PSCxSharedTool.ps1` and opens an issue when they differ. A
+  the two folders with `tools/Compare-PSCxSharedTool.ps1` and opens an issue when they differ. It does
+  not see a difference in line endings or in a byte order mark. A
   function that has to differ moves out of the folder; one that is only alike never goes in.
 
 - **A declared floor is exercised, or it is not a floor.** Two of them here, and they are separate

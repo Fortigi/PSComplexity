@@ -56,7 +56,21 @@ Describe 'tools/shared' {
         # Such a call works here and fails in the other repository, where the function does not exist.
         $files = @(Get-ChildItem -LiteralPath (Join-Path $script:repo 'tools/shared') -Recurse -File)
         Should-BeGreaterThan -Actual $files.Count -Expected 0
-        $named = @($files | Select-String -CaseSensitive -Pattern '-(PSCx|PSMutant|PSComplexity|PSMutation)', '\$script:PS')
+        $named = @($files | Select-String -Pattern '-(PSCx|PSMutant|PSComplexity|PSMutation)', '\$script:PS')
         Should-Be -Actual $named.Count -Expected 0 -Because "of $($named -join '; ')"
+    }
+
+    It 'calls only its own functions, PowerShell''s commands and gh' {
+        # The rest are found here because something outside the folder happened to load them.
+        $trees = @(Get-ChildItem -LiteralPath (Join-Path $script:repo 'tools/shared') -Recurse -File -Filter *.ps1 | ForEach-Object {
+                [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$null) })
+        $own = @($trees | ForEach-Object { $_.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true) }).Name
+        $called = @($trees | ForEach-Object { $_.FindAll({ $args[0] -is [System.Management.Automation.Language.CommandAst] }, $true) } |
+                ForEach-Object { $_.GetCommandName() } | Where-Object { $_ } | Sort-Object -Unique)
+        # Both kinds were found, so an empty answer below means something.
+        @($called | Where-Object { $_ -in $own }).Count | Should-BeGreaterThan 0
+        $called | Should-ContainCollection 'Where-Object'
+        $foreign = @($called | Where-Object { $_ -notin $own -and $_ -ne 'gh' -and -not (Get-Command -Name $_ -CommandType Cmdlet -ErrorAction Ignore) })
+        ($foreign -join ', ') | Should-Be ''
     }
 }
