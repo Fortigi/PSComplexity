@@ -1259,6 +1259,25 @@ Describe 'a run can be written down' {
     }
 }
 
+Describe 'a run where errors stop the script, as GitHub Actions sets it (#291)' {
+    It 'has written the report and the summary before it stops on <What>' -ForEach @(
+        @{ What = 'a file that does not parse'; Name = 'bad.ps1'; Skipped = 1; Message = '*parse error*' }
+        @{ What = 'a path that is not there'; Name = 'gone.ps1'; Skipped = 0; Message = '*Measured nothing under*' }
+    ) {
+        $dir = Join-Path ([System.IO.Path]::GetTempPath()) "cxstop-$([System.Guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        try {
+            Set-Content -LiteralPath (Join-Path $dir 'bad.ps1') -Value 'function Oops { param(' -Encoding utf8
+            { Measure-PSComplexity -Path (Join-Path $dir $Name) -ReportPath (Join-Path $dir 'r.json') -MarkdownPath (Join-Path $dir 's.md') -ErrorAction Stop } |
+                Should-Throw -ExceptionMessage $Message
+            Test-Path -LiteralPath (Join-Path $dir 's.md') | Should-BeTrue
+            $report = Get-Content -LiteralPath (Join-Path $dir 'r.json') -Raw | ConvertFrom-Json
+            @($report.skipped).Count | Should-Be $Skipped
+        }
+        finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+
 Describe 'a baseline is a ratchet, not a suppression list' {
     # An acceptance answers "this unit is fine and here is why". A baseline answers a different
     # question -- "we have forty of these and want the gate anyway" -- and it is the answer that
