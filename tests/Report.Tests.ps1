@@ -508,6 +508,25 @@ Describe 'the SARIF log' {
             Should-Be "$($r.locations[0].physicalLocation.artifactLocation.uri)|Invoke-Hot"
     }
 
+    It 'encodes the file in the uri and leaves the fingerprint alone (#289)' {
+        # The fingerprint is what a finding already on record is matched by, so it keeps the name as is.
+        $unit = [pscustomobject]@{ File = 'src/My Folder/x#1 100%.ps1'; Unit = 'Get-A'; Line = 3; Cyclomatic = 20; Cognitive = 0 }
+        $r = @(Get-PSCxSarifResult -Unit $unit -MaxCyclomatic 15 -MaxCognitive 15)[0]
+        $r.locations[0].physicalLocation.artifactLocation.uri | Should-Be 'src/My%20Folder/x%231%20100%25.ps1'
+        $r.partialFingerprints.psComplexityUnit | Should-Be 'src/My Folder/x#1 100%.ps1|Get-A'
+    }
+
+    It 'writes <File> as the uri <Uri> (#289)' -ForEach @(
+        @{ File = 'src/plain-1.0_a.ps1'; Uri = 'src/plain-1.0_a.ps1' }
+        @{ File = '/tmp/a b.ps1'; Uri = '/tmp/a%20b.ps1' }
+        @{ File = 'C:/a b/x.ps1'; Uri = 'file:///C:/a%20b/x.ps1' }
+        @{ File = '//server/share/x.ps1'; Uri = 'file://server/share/x.ps1' }
+        @{ File = 'src/c:/x.ps1'; Uri = 'src/c%3A/x.ps1' }
+        @{ File = 'src//x.ps1'; Uri = 'src//x.ps1' }
+    ) {
+        Get-PSCxSarifUri -File $File | Should-Be $Uri
+    }
+
     It 'reports at error level, matching the build it just failed' {
         # A finding that renders as advice while the gate goes red says two different things
         # about one fact.

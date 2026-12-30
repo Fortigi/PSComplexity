@@ -250,6 +250,17 @@ function Get-PSCxSarifResult {
     param(
         [Parameter(Mandatory)] $Unit,
         [Parameter(Mandatory)] [int]$MaxCyclomatic,
+function Get-PSCxSarifUri {
+    # A record's File as the URI SARIF asks for. As written, `x#1.ps1` would end at the `#` and a
+    # literal `%41` would be read as another letter. A full path that starts with a drive letter gets
+    # its scheme, or `C:` would be read as one; so does a share, whose server is the URI's host.
+    [OutputType([string])]
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [string]$File)
+    $escaped = ($File -split '/' | ForEach-Object { [System.Uri]::EscapeDataString($_) }) -join '/'
+    return $escaped -replace '^([A-Za-z])%3A/', 'file:///$1:/' -replace '^//', 'file://'
+}
+
         [Parameter(Mandatory)] [int]$MaxCognitive
     )
     $breaches = @()
@@ -272,8 +283,8 @@ function Get-PSCxSarifResult {
                     physicalLocation = [ordered]@{
                         # Forward slashes and relative to the repo, which is what code scanning
                         # matches against the checkout. Measure-PSComplexity already produces
-                        # File in exactly that form.
-                        artifactLocation = [ordered]@{ uri = $Unit.File }
+                        # File in exactly that form, but for the characters a URI encodes.
+                        artifactLocation = [ordered]@{ uri = Get-PSCxSarifUri -File $Unit.File }
                         region           = [ordered]@{ startLine = $Unit.Line }
                     }
                 }
