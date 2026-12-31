@@ -183,7 +183,7 @@ try {
             -PesterVersion $version -FixtureRoot $root -Child 2>&1
         $code = $LASTEXITCODE
         $out | ForEach-Object { Write-Output "  $_" }
-        $fault = Get-PSCxPesterLegFault -Version $version -ExitCode $code -Output $out
+        $fault = Get-GatePesterLegFault -Module PSComplexity -Version $version -ExitCode $code -Output $out
         if ($fault) { $faults.Add($fault) }
     }
     if ($faults.Count -gt 0) {

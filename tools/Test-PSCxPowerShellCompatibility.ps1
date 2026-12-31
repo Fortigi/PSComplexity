@@ -124,69 +124,6 @@ function Get-Shape {
     return $src
 }
 
-function Get-PSCxRuntimeArchive {
-    # The official release archive for this platform, as a URL and a file name.
-    #
-    # x64 only, and that is a stated limit rather than an oversight: the question here is whether a
-    # PowerShell VERSION runs this module, and the architecture the gate happens to run on does not
-    # change the answer for a module that is pure PowerShell.
-    [OutputType([hashtable])]
-    [CmdletBinding()]
-    param([Parameter(Mandatory)] [string]$PSVersion)
-    if ($IsWindows) { $name = "PowerShell-$PSVersion-win-x64.zip" }
-    elseif ($IsMacOS) { $name = "powershell-$PSVersion-osx-x64.tar.gz" }
-    else { $name = "powershell-$PSVersion-linux-x64.tar.gz" }
-    return @{
-        Name = $name
-        Uri  = "https://github.com/PowerShell/PowerShell/releases/download/v$PSVersion/$name"
-    }
-}
-
-function Install-PSCxRuntime {
-    # Fetch and unpack one PowerShell, unless it is already unpacked. Returns the pwsh path.
-    #
-    # The MARKER file is written last and is what "already unpacked" means. An interrupted download
-    # or a half-extracted archive otherwise looks identical to a finished one, and the leg then
-    # fails against a runtime that was never whole -- an environment fault reported as a module
-    # fault, which is the confusion this gate family exists to prevent.
-    [OutputType([string])]
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)] [string]$PSVersion,
-        [Parameter(Mandatory)] [string]$Root
-    )
-    $dir = Join-Path $Root $PSVersion
-    $exe = Join-Path $dir $(if ($IsWindows) { 'pwsh.exe' } else { 'pwsh' })
-    $marker = Join-Path $dir '.pscx-complete'
-    if (Test-Path -LiteralPath $marker) { return $exe }
-
-    if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
-    New-Item -ItemType Directory -Path $dir -Force | Out-Null
-    $archive = Get-PSCxRuntimeArchive -PSVersion $PSVersion
-    $file = Join-Path $Root $archive.Name
-    # No progress written HERE. This function returns the pwsh path, and PSAvoidUsingWriteHost is
-    # not excluded in this repo, so anything written to the output stream inside it joins the return
-    # value -- the caller then tries to execute "message + path" and fails naming a command that is
-    # a whole sentence. Progress belongs to the caller, whose output nobody captures.
-    Invoke-WebRequest -Uri $archive.Uri -OutFile $file -UseBasicParsing
-
-    if ($archive.Name.EndsWith('.zip')) {
-        # Expand-Archive, not an external unzip: some unzip builds write the nested lib/ paths as
-        # literal names containing backslashes, and the host then starts but cannot resolve an
-        # assembly -- a failure that names a NuGet package and nothing about PowerShell.
-        Expand-Archive -LiteralPath $file -DestinationPath $dir -Force
-    }
-    else {
-        tar -xzf $file -C $dir
-        if ($LASTEXITCODE -ne 0) { throw "tar failed to unpack $($archive.Name) (exit $LASTEXITCODE)." }
-        chmod +x $exe
-    }
-    Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
-    if (-not (Test-Path -LiteralPath $exe)) { throw "PowerShell $PSVersion unpacked without a pwsh at $exe." }
-    Set-Content -LiteralPath $marker -Value $PSVersion -Encoding utf8
-    return $exe
-}
-
 function Invoke-PSCxSuiteChild {
     # The whole suite in one PowerShell: its Output, its ExitCode and the names of the tests that Passed.
     [OutputType([pscustomobject])]
@@ -236,7 +173,7 @@ if ($Child -and $PesterManifest) {
         Write-Output "Pester ran $(@($result.Containers).Count) of $($files.Count) test files, and $($result.PassedCount) tests passed."
         exit 2
     }
-    $fault = Get-PSCxTestRunFault -FailedCount $result.FailedCount `
+    $fault = Get-GateTestRunFault -FailedCount $result.FailedCount `
         -ContainerResult @($result.Containers | ForEach-Object { [string]$_.Result }) `
         -ContainerName @($result.Containers | ForEach-Object { Split-Path $_.Item -Leaf })
     if ($fault) {
@@ -332,7 +269,7 @@ try {
     $faults = [System.Collections.Generic.List[string]]::new()
     foreach ($v in $Version) {
         Write-Output "  PowerShell ${v}: obtaining runtime if it is not already unpacked"
-        try { $exe = Install-PSCxRuntime -PSVersion $v -Root $RuntimeRoot }
+        try { $exe = Install-GateRuntime -PSVersion $v -Root $RuntimeRoot }
         catch {
             # An unobtainable runtime is not this module failing, and must never be reported as one.
             $faults.Add("PowerShell ${v}: could not be obtained -- $($_.Exception.Message)")

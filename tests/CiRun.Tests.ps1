@@ -6,7 +6,7 @@ BeforeAll {
     . (Join-Path $script:repo 'tools/ReleaseDecisions.ps1')
 }
 
-Describe 'Get-PSCxCiRunVerdict' {
+Describe 'Get-GateCiRunVerdict' {
     BeforeAll {
         function Get-CiRun {
             param($Id, $Conclusion, $Trigger = 'push', $Sha = 'abc')
@@ -16,7 +16,7 @@ Describe 'Get-PSCxCiRunVerdict' {
             # -Test is how both checks ended, or a table with one conclusion for each.
             param($Run, $Test = '', $Waited = 0)
             if ($Test -isnot [hashtable]) { $Test = $Test ? @{ 'test (ubuntu-latest)' = $Test; 'test (windows-latest)' = $Test } : @{} }
-            Get-PSCxCiRunVerdict -Commit 'abc' -Run $Run -TestConclusion $Test -WaitedMinutes $Waited -LimitMinutes 120
+            Get-GateCiRunVerdict -Commit 'abc' -Run $Run -TestConclusion $Test -Check 'test (ubuntu-latest)', 'test (windows-latest)' -WaitedMinutes $Waited -LimitMinutes 120
         }
     }
 

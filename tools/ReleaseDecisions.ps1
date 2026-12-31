@@ -9,6 +9,8 @@
 # both repositories. Loading this file loads those as well.
 . (Join-Path -Path $PSScriptRoot -ChildPath 'shared/Versions.ps1')
 . (Join-Path -Path $PSScriptRoot -ChildPath 'shared/Release.ps1')
+. (Join-Path -Path $PSScriptRoot -ChildPath 'shared/Workflow.ps1')
+. (Join-Path -Path $PSScriptRoot -ChildPath 'shared/GatePlan.ps1')
 . (Join-Path -Path $PSScriptRoot -ChildPath 'shared/CiJobs.ps1')
 . (Join-Path -Path $PSScriptRoot -ChildPath 'shared/ProcessState.ps1')
 . (Join-Path -Path $PSScriptRoot -ChildPath 'shared/OlderHost.ps1')
@@ -43,94 +45,6 @@ function Get-PSCxNewestVersion {
         if ($line -match '^##\s*\[(\d+\.\d+\.\d+)\]') { return $Matches[1] }
     }
     return $null
-}
-
-function Get-PSCxConsumerNotes {
-    # The `### For consumers` block under a given version heading, its paragraphs intact.
-    #
-    # Returns $null when the version has no such block, so the caller can refuse rather than
-    # publish an empty field. A gate that treats "absent" as "nothing to check" is the shape
-    # this whole script exists to remove.
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '',
-        Justification = 'Notes is a mass noun and names the manifest field these become. A singular "ConsumerNote" would name something that does not exist.')]
-    [OutputType([string])]
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)] [AllowEmptyCollection()] [AllowEmptyString()] [string[]]$Lines,
-        [Parameter(Mandatory)] [string]$Version
-    )
-    $inVersion = $false
-    $inBlock = $false
-    $body = [System.Collections.Generic.List[string]]::new()
-    foreach ($line in $Lines) {
-        if ($line -match '^##\s*\[') {
-            # A new version heading ends the previous one. Reached while collecting, it
-            # means the block ran to the end of its section.
-            if ($inBlock) { break }
-            $inVersion = $line -match ('^##\s*\[' + [regex]::Escape($Version) + '\]')
-            continue
-        }
-        if (-not $inVersion) { continue }
-        if ($line -match '^###\s') {
-            if ($inBlock) { break }
-            $inBlock = $line -match '^###\s+For consumers\s*$'
-            continue
-        }
-        if ($inBlock) { $body.Add($line) }
-    }
-    if (-not $inBlock -and $body.Count -eq 0) { return $null }
-
-    # Kept as lines, not collapsed to one: the blank line between two entries is what
-    # Get-GateReleaseHeadline splits on, and a single line has no entries left to find.
-    return ($body -join "`n").Trim()
-}
-
-function Get-PSCxReleaseSection {
-    # Pure: everything under one version's heading, up to the next version heading, as Markdown.
-    # The GitHub release carries it, where it renders; $null when there is no such heading.
-    [OutputType([string])]
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)] [AllowEmptyCollection()] [AllowEmptyString()] [string[]]$Lines,
-        [Parameter(Mandatory)] [string]$Version
-    )
-    $body = $null
-    foreach ($line in $Lines) {
-        if ($line -match '^##\s*\[') {
-            if ($null -ne $body) { break }
-            if ($line -match ('^##\s*\[' + [regex]::Escape($Version) + '\]')) {
-                $body = [System.Collections.Generic.List[string]]::new()
-            }
-            continue
-        }
-        if ($null -ne $body) { $body.Add($line) }
-    }
-    if ($null -eq $body) { return $null }
-    return ($body -join "`n").Trim()
-}
-
-function Get-PSCxExpectedReleaseNotes {
-    # What the manifest's ReleaseNotes must contain, derived from the changelog: the module and
-    # version, so a reader of the gallery page knows which release they are looking at, then one
-    # line per entry -- its headline -- and a link to the GitHub release, which has the rest.
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '',
-        Justification = 'ReleaseNotes is the name of the manifest field this produces. A singular "ReleaseNote" would name something that does not exist.')]
-    [OutputType([string])]
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)] [string]$Version,
-        [Parameter(Mandatory)] [string]$Notes,
-        [AllowEmptyString()] [string]$ReleaseUrl
-    )
-    $lines = [System.Collections.Generic.List[string]]::new()
-    $lines.AddRange([string[]]@("PSComplexity $Version", ''))
-    foreach ($headline in (Get-GateReleaseHeadline -Notes $Notes)) { $lines.Add("- $headline") }
-
-    # A link, because this field is read where a browser may not be -- `Find-Module | Select
-    # ReleaseNotes` in a console -- and the summary has to stand alone there while still
-    # leading somewhere complete. Appended rather than substituted for that reason.
-    if (-not [string]::IsNullOrWhiteSpace($ReleaseUrl)) { $lines.AddRange([string[]]@('', "Full release notes: $ReleaseUrl")) }
-    return $lines -join "`n"
 }
 
 function Get-PSCxReleaseFault {
@@ -173,7 +87,7 @@ function Get-PSCxReleaseFault {
         return $faults.ToArray()
     }
 
-    $expected = Get-PSCxExpectedReleaseNotes -Version $ChangelogVersion -Notes $ConsumerNotes -ReleaseUrl $ReleaseUrl
+    $expected = Get-GateGalleryNotes -Module PSComplexity -Version $ChangelogVersion -Notes $ConsumerNotes -ReleaseUrl $ReleaseUrl
     # Line endings normalised: the value spans lines now, and how git checks it out is not the
     # release's business. .gitattributes pins eol=lf as well.
     if (($ActualNotes -replace "`r`n", "`n") -ne $expected) {
@@ -181,120 +95,6 @@ function Get-PSCxReleaseFault {
             './tools/Test-PSCxRelease.ps1 -Apply to regenerate them from the changelog, which is the source.')
     }
     return $faults.ToArray()
-}
-
-function Test-PSCxHasUnreleasedContent {
-    <#
-    .SYNOPSIS
-        Whether the [Unreleased] heading has anything under it.
-    #>
-    [OutputType([bool])]
-    [CmdletBinding()]
-    param([Parameter(Mandatory)] [AllowEmptyCollection()] [AllowEmptyString()] [string[]]$Lines)
-    # Scanned in one pass, in the same style as Get-PSCxConsumerNotes: enter at the
-    # [Unreleased] heading, leave at the next `## [` heading of any kind.
-    $inside = $false
-    foreach ($line in $Lines) {
-        if ($line -match '^##\s*\[Unreleased\]') { $inside = $true; continue }
-        if ($inside -and $line -match '^##\s*\[') { return $false }
-        # Any non-blank line counts. A section holding only whitespace is the resting state
-        # between releases and must not read as pending work.
-        if ($inside -and -not [string]::IsNullOrWhiteSpace($line)) { return $true }
-    }
-    return $false
-}
-
-function Get-PSCxStalePinFault {
-    <#
-    .SYNOPSIS
-        The fault, if any, when a pinned module has a newer release available.
-    #>
-    [OutputType([string])]
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)] [string]$Name,
-        [Parameter(Mandatory)] [AllowEmptyString()] [string]$Pinned,
-        [Parameter(Mandatory)] [AllowEmptyString()] [AllowNull()] [string]$Latest
-    )
-    # A pin is a decision that was correct on the day it was made. Without a watcher it decays
-    # into a decision nobody is making, and the failure is asymmetric: a stale pin never breaks
-    # the build, it just quietly stops protecting you. The PSMutant pin sat at 0.1.0 across two
-    # majors -- one of which fixed a bug that scored EVERY mutant killed -- and CI was green
-    # throughout.
-    if ([string]::IsNullOrWhiteSpace($Pinned)) { return "$Name has no pinned version in .github/pins.env." }
-    # "Could not look" is not "nothing newer". Reported as its own fault, because a checker
-    # that treats an unreachable gallery as good news stops being able to fail at all.
-    if ([string]::IsNullOrWhiteSpace($Latest)) {
-        return "$Name is pinned at $Pinned and the gallery did not answer, so freshness is unknown."
-    }
-    $p = [version]$Pinned
-    $l = [version]$Latest
-    if ($l -le $p) { return $null }
-    return "$Name is pinned at $Pinned; $Latest is available."
-}
-
-function Get-PSCxRewrittenManifest {
-    # The manifest TEXT with only its ReleaseNotes value replaced. Returns a string and writes
-    # nothing -- the caller decides whether to save it.
-    #
-    # Not Update-ModuleManifest: that regenerates the whole file from the data it parsed, so
-    # the hand-written layout goes, a "Generated on <today>" stamp appears that churns on
-    # every run, and any comment explaining WHY a setting is what it is -- the kind a manifest
-    # most needs -- is gone. A release note is one string; changing it should touch one string.
-    [OutputType([string])]
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)] [AllowEmptyString()] [string]$ManifestText,
-        [Parameter(Mandatory)] [string]$Notes
-    )
-    # PowerShell escapes a literal quote inside a single-quoted string by doubling it.
-    $literal = "'" + ($Notes -replace "'", "''") + "'"
-    $pattern = "(?s)(ReleaseNotes\s*=\s*)'.*?'(?=\s*(
-?
-|\}))"
-    if ($ManifestText -notmatch $pattern) {
-        throw 'Manifest has no single-quoted ReleaseNotes value to replace.'
-    }
-    return [regex]::Replace($ManifestText, $pattern, { param($m) $m.Groups[1].Value + $literal }, 1)
-}
-
-function Get-PSCxTestRunFault {
-    # Why a Pester run must not be treated as green, or $null when it may be.
-    #
-    # FailedCount alone is not enough, and that is the whole reason this exists. A test file
-    # that fails to PARSE contributes zero tests and zero failures: the run reports
-    # "passed=87 failed=0" while an entire file never executed, and every gate that asks
-    # only about FailedCount says yes. Observed, not theorised -- one dropped brace in a
-    # merge resolution hid 42 tests behind a green result.
-    #
-    # Pure so it can be tested without running Pester, because a gate that quietly stops
-    # being able to fail looks exactly like a gate with nothing to report.
-    [OutputType([string])]
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)] [int]$FailedCount,
-        # Container results, one string each: 'Passed', 'Failed', 'Skipped'...
-        [Parameter(Mandatory)] [AllowEmptyCollection()] [AllowEmptyString()] [string[]]$ContainerResult,
-        # Names for the message, aligned with $ContainerResult.
-        [Parameter(Mandatory)] [AllowEmptyCollection()] [AllowEmptyString()] [string[]]$ContainerName
-    )
-    # Failures first: when a test genuinely fails its container is 'Failed' too, and
-    # "3 tests failed" is a better answer than "a file did not run".
-    if ($FailedCount -gt 0) { return "$FailedCount test(s) failed." }
-
-    $unrun = @()
-    for ($i = 0; $i -lt $ContainerResult.Count; $i++) {
-        # Skipped is legitimate -- a container can be filtered out deliberately. Anything
-        # else with no failures behind it means the file did not run at all.
-        if ($ContainerResult[$i] -ne 'Passed' -and $ContainerResult[$i] -ne 'Skipped') {
-            $unrun += $(if ($i -lt $ContainerName.Count) { $ContainerName[$i] } else { "container $i" })
-        }
-    }
-    if ($unrun.Count -gt 0) {
-        return ("$($unrun.Count) test file(s) failed without a failing test: " + ($unrun -join ', ') +
-            '. Either the file did not load, for example because of a parse error, or something outside its tests failed, such as an AfterAll.')
-    }
-    return $null
 }
 
 function Get-PSCxTestRunError {
@@ -311,29 +111,6 @@ function Get-PSCxTestRunError {
             $said = @($part.ErrorRecord | Where-Object { $_ } | ForEach-Object { (([string]$_.Exception.Message) -split '\r?\n' | Where-Object { $_.Trim() }) -join ' | ' })
             "[-] $name :: $($said ? ($said -join ' || ') : 'no error of its own')"
         })
-}
-
-function Get-PSCxPesterLegFault {
-    # Why one leg of the Pester compatibility gate failed, or $null when it passed. The exit codes are
-    # the child's own, and only one of the causes is about this module.
-    [OutputType([string])]
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)] [string]$Version,
-        [Parameter(Mandatory)] [int]$ExitCode,
-        [Parameter(Mandatory)] [AllowEmptyCollection()] [AllowNull()] [AllowEmptyString()] [object[]]$Output,
-        # The child runs on the PowerShell that runs the gate.
-        [string]$HostVersion = $PSVersionTable.PSVersion
-    )
-    if ($ExitCode -eq 0) { return $null }
-    $start = Get-GateHostStartFault -Version $HostVersion -ExitCode $ExitCode -Output $Output
-    if ($start) { return "Pester ${Version}: $start" }
-    switch ($ExitCode) {
-        2 { return "Pester ${Version}: unusable on this PowerShell; the gate could not run." }
-        3 { return "Pester ${Version}: not installed; the gate could not run." }
-        4 { return "Pester ${Version}: the gate's own consumer fixture did not run, so nothing was proven. Not a module failure." }
-    }
-    return "Pester ${Version}: PSComplexity does not work correctly under it (exit code $ExitCode)."
 }
 
 function Get-PSCxSuiteLegFault {
@@ -435,108 +212,6 @@ function Test-PSCxSkipSafePath {
     return $false
 }
 
-function Get-PSCxGatePlan {
-    <#
-    .SYNOPSIS
-        Which expensive gates a change can affect, and why -- so a pull request touching only
-        documentation does not pay a quarter of an hour for a self-mutation run it cannot move.
-    .DESCRIPTION
-        Only a PULL REQUEST is ever planned. A push to main, a tag and a manual run get every gate,
-        so what main is green at stays fully proven and publish.yml's "CI passed for this commit"
-        still means everything ran.
-
-        No change list means everything runs. `git diff` that fails prints nothing and exits 0, and
-        read as "nothing changed" that would skip every gate on exactly the run where the tooling
-        broke.
-
-        Cheap gates are not planned at all: the unit tests read the README and the pins, coverage
-        reads every test file, and both cost a minute. Only what costs many minutes is worth a
-        decision that can be wrong.
-    .OUTPUTS
-        SelfMutation and Compatibility booleans, and Reason: one line per gate, for the log.
-    #>
-    [OutputType([pscustomobject])]
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)] [AllowEmptyString()] [string]$EventName,
-        [AllowNull()] [AllowEmptyCollection()] [string[]]$ChangedPath,
-        [AllowEmptyCollection()] [string[]]$CoveringSuite = @()
-    )
-    $gates = 'SelfMutation', 'Compatibility'
-    $paths = @($ChangedPath | Where-Object { $_ })
-    $plan = [ordered]@{}
-    $reason = [System.Collections.Generic.List[string]]::new()
-    if ($EventName -ne 'pull_request' -or $paths.Count -eq 0) {
-        $why = $EventName -ne 'pull_request' ? "a $EventName run checks everything" : 'no changed files could be read'
-        foreach ($g in $gates) { $plan[$g] = $true; $reason.Add("${g}: runs -- $why.") }
-        return [pscustomobject]@{ SelfMutation = $true; Compatibility = $true; Reason = $reason.ToArray() }
-    }
-    foreach ($g in $gates) {
-        $reads = @($paths | Where-Object { -not (Test-PSCxSkipSafePath -Path $_ -Gate $g -CoveringSuite $CoveringSuite) })
-        $plan[$g] = $reads.Count -gt 0
-        if ($plan[$g]) {
-            $more = $reads.Count -gt 3 ? " and $($reads.Count - 3) more" : ''
-            $reason.Add("${g}: runs -- it reads $(@($reads | Select-Object -First 3) -join ', ')$more.")
-        }
-        else {
-            $reason.Add("${g}: skipped -- none of the $($paths.Count) changed file(s) is something it reads.")
-        }
-    }
-    return [pscustomobject]@{ SelfMutation = $plan.SelfMutation; Compatibility = $plan.Compatibility; Reason = $reason.ToArray() }
-}
-
-function Get-PSCxUngatedJobFault {
-    <#
-    .SYNOPSIS
-        The jobs in a workflow that its aggregate check does not wait for.
-    .DESCRIPTION
-        Branch protection and publish.yml read only the aggregate, so a job missing from its `needs`
-        can fail while the merge and the release go through: the workflow is valid and the check is
-        green.
-
-        A workflow without the aggregate, or without any other job, is a fault as well. Either way
-        there was nothing to compare, and an empty comparison passes. So is a job line this cannot
-        read, such as a quoted name: a job it does not see is a job it does not miss.
-    #>
-    [OutputType([string[]])]
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)] [AllowEmptyCollection()] [AllowEmptyString()] [string[]]$Line,
-        [string]$Aggregate = 'test'
-    )
-    $needs = @{}
-    $unread = [System.Collections.Generic.List[string]]::new()
-    $job = $null
-    $inJobs = $false
-    $inNeeds = $false
-    foreach ($l in $Line) {
-        if ($l -match '^\s*(#.*)?$') { continue }
-        # A list may go on over the next lines: deeper, or with its dashes under the key itself.
-        $inNeeds = $inNeeds -and $l -match '^    (- | )'
-        if ($l -match '^\S') { $inJobs = $l -match '^jobs:'; $job = $null }
-        elseif ($inJobs -and $l -match '^  ([\w-]+):\s*(#.*)?$') { $job = $Matches[1]; $needs[$job] = @() }
-        elseif ($inJobs -and $l -match '^ {1,3}\S') {
-            $unread.Add("The line '$($l.Trim())' stands where a job's name does and cannot be read as one, so nothing can say whether '$Aggregate' waits for it. Write it as '  name:'.")
-        }
-        elseif ($job -and $l -match '^    needs:') { $inNeeds = $true }
-        if ($inNeeds) {
-            $value = $l -replace '^    needs:', '' -replace '\s#.*$', ''
-            $needs[$job] += @([regex]::Matches($value, '[A-Za-z_][\w-]*').Value | Where-Object { $_ })
-        }
-    }
-    if (-not $needs.ContainsKey($Aggregate)) {
-        return [string[]]@("No job named '$Aggregate' was found. Branch protection and publish.yml wait for that check, so without it nothing merges and nothing ships.")
-    }
-    if ($unread.Count -gt 0) { return $unread.ToArray() }
-    $others = @($needs.Keys | Where-Object { $_ -ne $Aggregate } | Sort-Object)
-    if ($others.Count -eq 0) { return [string[]]@("'$Aggregate' is the only job found, so there was nothing for it to wait for.") }
-    return [string[]]@(foreach ($o in $others) {
-            if ($o -notin $needs[$Aggregate]) {
-                "'$Aggregate' does not wait for the job '$o', so '$o' can fail while the merge and the release go through. Add it to needs."
-            }
-        })
-}
-
 function Get-PSCxWorkflowKeyLine {
     # The lines of a workflow with everything blanked that cannot hold a key: comments, the text of
     # a `run: |` block, and the value of a one-line `run:` or `name:`. For the rules that refuse a
@@ -601,7 +276,7 @@ function Get-PSCxSwallowedFailureFault {
         if ($l -match '(^|[\s{,])["'']?os["'']?\s*:' -and $l -notmatch '^        os:|exclude') {
             $faults.Add("The job '$job' has an os matrix that cannot be read: '$($l.Trim())'. Write it under 'matrix:' as os: [ubuntu-latest, windows-latest].")
         }
-        if ($l -match '\bshell["'']?\s*:(.*)$' -and (ConvertFrom-PSCxYamlScalar -Text $Matches[1]) -cne 'pwsh') {
+        if ($l -match '\bshell["'']?\s*:(.*)$' -and (ConvertFrom-GateYamlScalar -Text $Matches[1]) -cne 'pwsh') {
             $faults.Add("The job '$job' has the shell '$($Matches[1].Trim())', which can end well after a command failed. Write shell: pwsh.")
         }
         if ($l -match '^    runs-on:\s*\$\{\{\s*matrix\.os\s*\}\}\s*$') { $runsOnOs.Add($job) }
@@ -659,44 +334,6 @@ $script:PSCxRequiredStep = @{
     test       = @('Every job passed')
 }
 
-function ConvertFrom-PSCxYamlScalar {
-    # The value of one key on one line, as YAML reads it: without the comment behind it, and without
-    # quotes around it. Text after a closing quote that is no comment is not YAML, and is left as it is.
-    [OutputType([string])]
-    [CmdletBinding()]
-    param([Parameter(Mandatory)] [AllowEmptyString()] [string]$Text)
-    $value = $Text.Trim()
-    if ($value -match "^'((?:[^']|'')*)'(?:\s+#.*)?$") { return $Matches[1].Replace("''", "'") }
-    if ($value -match '^"([^"\\]*)"(?:\s+#.*)?$') { return $Matches[1] }
-    return ($value -replace '(^|\s+)#.*$', '')
-}
-
-function Get-PSCxStepConditionFault {
-    # The steps that carry a condition nobody decided on. A skipped step leaves its job green, so a
-    # misspelled plan output, or an `if:` that keeps the tests off one operating system, shows nowhere.
-    #
-    # A condition on a JOB needs no rule: skipped, the job is not `success`, and the last job says so.
-    [OutputType([string[]])]
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)] [AllowEmptyCollection()] [AllowEmptyString()] [string[]]$Line,
-        [hashtable]$Allowed = $script:PSCxStepCondition
-    )
-    $step = ''
-    return [string[]]@(foreach ($l in $Line) {
-            # A new step forgets the last one's name, so an unnamed step cannot borrow its condition.
-            if ($l -match '^      - ') { $step = '' }
-            if ($l -match '^      (?:- |  )name:(.*)$') { $step = ConvertFrom-PSCxYamlScalar -Text $Matches[1] }
-            # Any spelling of the key at a step's own depth, or inside `- { ... }`.
-            if ($l -match '^      (?:- |  )\s*(?:\{.*)?["'']?\bif\b["'']?\s*:\s*(.*?)\s*$') {
-                $condition = (ConvertFrom-PSCxYamlScalar -Text $Matches[1]) -replace '^\$\{\{\s*(.*?)\s*\}\}$', '$1'
-                if ($step -eq '' -or $Allowed[$step] -cne $condition) {
-                    "The step '$step' has the condition '$condition', which is not the one listed for it. A skipped step leaves its job green. If the condition is right, put it in `$script:PSCxStepCondition in tools/ReleaseDecisions.ps1, under the step's name."
-                }
-            }
-        })
-}
-
 function Get-PSCxWorkflowStep {
     # Every step of a workflow: the Job it is in, its Name and Id, the Index of its first line, and
     # whether it Acts: it uses an action, or its command holds more than comments. An alias (`- *plan`)
@@ -726,7 +363,7 @@ function Get-PSCxWorkflowStep {
         $command = $false
         if (-not $step -or $l -notmatch '^      (?:- |  )(name|id|run|uses):(.*)$') { continue }
         $key = $Matches[1]
-        $value = ConvertFrom-PSCxYamlScalar -Text $Matches[2]
+        $value = ConvertFrom-GateYamlScalar -Text $Matches[2]
         if ($key -in 'name', 'id') { $step.$key = $value }
         elseif ($value -match '^[|>][-+\d]*$') { $command = $true }
         elseif ($value) { $step.Acts = $true }
@@ -790,81 +427,30 @@ function Get-PSCxHiddenFailureFault {
     [CmdletBinding()]
     param([Parameter(Mandatory)] [AllowEmptyCollection()] [AllowEmptyString()] [string[]]$Line)
     return [string[]]@(
-        Get-PSCxUngatedJobFault -Line $Line
+        Get-GateUngatedJobFault -Line $Line
         Get-PSCxSwallowedFailureFault -Line $Line
-        Get-PSCxStepConditionFault -Line $Line
+        Get-GateStepConditionFault -Line $Line -Allowed $script:PSCxStepCondition -ListName '$script:PSCxStepCondition in tools/ReleaseDecisions.ps1'
         Get-PSCxStepFault -Line $Line
     )
 }
 
-function Get-PSCxSelfMutationFault {
-    # Why a self-mutation run fails the gate, or $null when it holds.
+function Get-PSCxGatePlan {
+    # Which expensive gates a change can affect, and why, so that a pull request with only documentation
+    # does not pay for a self-mutation run it cannot move. Get-GateRunPlan decides from the files each reads.
     #
-    # Exit code 1 has more than one cause, so the message comes from the reason the run gives rather
-    # than blaming the score. A run without a single mutant proved nothing, whatever its exit code.
-    [OutputType([string])]
-    [CmdletBinding()]
-    param([Parameter(Mandatory)] $Result)
-    if ($Result.FailureReason -eq 'StaleEquivalents') {
-        return "Equivalence declarations no longer describe this run: $($Result.StaleEquivalents -join '; '). Delete each one or fix its key."
-    }
-    if ($Result.ExitCode -ne 0) { return "Mutation score $($Result.Score)% does not pass ($($Result.FailureReason))." }
-    if ($Result.Total -le 0) { return 'The run evaluated no mutants, so it proved nothing.' }
-    return $null
-}
-
-function Get-PSCxCiRunVerdict {
-    <#
-    .SYNOPSIS
-        Whether CI proved this commit, so that it may be published. Pure.
-    .DESCRIPTION
-        Only a run of ci.yml that was not started by a pull request counts. Such a run also reports
-        both `test` checks on the branch's own commit, but it tests the merge with main and skips the
-        gates the change cannot reach, so it does not prove the commit.
-
-        The newest run decides, because an older one can say something else about the same commit.
-
-        A run cancelled while it waited to start has no `test` jobs at all. It is refused as soon as it
-        has ended, and so is a commit without any run: waiting cannot change either.
-    .OUTPUTS
-        One object: State is 'passed', 'waiting' or 'refused', and Message says why.
-    #>
+    # Out: SelfMutation and Compatibility booleans, and Reason: one line per decision, for the log.
     [OutputType([pscustomobject])]
     [CmdletBinding()]
     param(
-        # The full id of the commit to publish.
-        [Parameter(Mandatory)] [string]$Commit,
-        # The runs as GitHub's API returns them: id, head_sha, event, status and conclusion. $null when
-        # GitHub did not answer, which says nothing about the commit.
-        [Parameter(Mandatory)] [AllowNull()] [AllowEmptyCollection()] [object[]]$Run,
-        # The conclusions of the newest run's `test` jobs, by name. Empty while there are none.
-        [hashtable]$TestConclusion = @{},
-        [Parameter(Mandatory)] [double]$WaitedMinutes,
-        [Parameter(Mandatory)] [double]$LimitMinutes,
-        # A run appears seconds after the push that starts it. This leaves room for a slow GitHub.
-        [double]$StartMinutes = 5,
-        # The checks branch protection asks for. One missing proves as little as one that failed.
-        [string[]]$Check = @('test (ubuntu-latest)', 'test (windows-latest)')
+        [Parameter(Mandatory)] [AllowEmptyString()] [string]$EventName,
+        [AllowNull()] [AllowEmptyCollection()] [string[]]$ChangedPath,
+        [AllowEmptyCollection()] [string[]]$CoveringSuite = @()
     )
-    $state = 'waiting'
-    $failed = @($Check | Where-Object { $TestConclusion[$_] -ne 'success' } | ForEach-Object { "$_ is '$($TestConclusion[$_])'" })
-    $newest = Get-GateNewestCiRun -Run $Run -Commit $Commit
-    if ($null -eq $Run) { $message = 'GitHub did not say which CI runs this commit has.' }
-    elseif ($null -eq $newest) {
-        $message = 'CI has no run for this commit. A pull request''s run does not count.'
-        if ($WaitedMinutes -ge $StartMinutes) { $state = 'refused' }
+    $paths = @($ChangedPath | Where-Object { $_ })
+    $read = [ordered]@{}
+    foreach ($g in 'SelfMutation', 'Compatibility') {
+        $read[$g] = @($paths | Where-Object { -not (Test-PSCxSkipSafePath -Path $_ -Gate $g -CoveringSuite $CoveringSuite) })
     }
-    elseif ($newest.status -ne 'completed') { $message = "CI run $($newest.id) is $($newest.status)." }
-    elseif ($newest.conclusion -eq 'success' -and -not $failed) {
-        return [pscustomobject]@{ State = 'passed'; Message = "CI run $($newest.id) passed." }
-    }
-    else {
-        $state = 'refused'
-        $message = "CI run $($newest.id) did not pass: $((@("the run is '$($newest.conclusion)'") + $failed) -join ', ')."
-    }
-    if ($state -eq 'waiting' -and $WaitedMinutes -ge $LimitMinutes) {
-        $state = 'refused'
-        $message = "CI did not pass within $LimitMinutes minutes. $message"
-    }
-    return [pscustomobject]@{ State = $state; Message = $message }
+    $plan = Get-GateRunPlan -EventName $EventName -ChangedPath $paths -Read $read
+    return [pscustomobject]@{ SelfMutation = $plan.Run.SelfMutation; Compatibility = $plan.Run.Compatibility; Reason = $plan.Reason }
 }

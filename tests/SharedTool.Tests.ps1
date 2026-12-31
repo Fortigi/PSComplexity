@@ -79,7 +79,7 @@ Describe '<_>/shared' -ForEach 'tools', 'src' {
         Should-Be -Actual $named.Count -Expected 0 -Because "of $($named -join '; ')"
     }
 
-    It 'calls only its own functions, PowerShell''s commands and gh' {
+    It 'calls only its own functions, PowerShell''s commands and the programs every machine here has' {
         # The rest are found here because something outside the folder happened to load them.
         $trees = @(Get-ChildItem -LiteralPath $script:shared -Recurse -File -Filter *.ps1 | ForEach-Object {
                 [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$null) })
@@ -89,8 +89,8 @@ Describe '<_>/shared' -ForEach 'tools', 'src' {
         # Both kinds were found, so an empty answer below means something.
         @($called | Where-Object { $_ -in $own }).Count | Should-BeGreaterThan 0
         $called | Should-ContainCollection 'ForEach-Object'
-        # Get-CimInstance exists on Windows only, where the function that calls it is used.
-        $foreign = @($called | Where-Object { $_ -notin $own -and $_ -notin 'gh', 'Get-CimInstance' -and -not (Get-Command -Name $_ -CommandType Cmdlet -ErrorAction Ignore) })
+        # Expand-Archive comes with PowerShell, as a function. Get-CimInstance exists on Windows only, where the function that calls it is used.
+        $foreign = @($called | Where-Object { $_ -notin $own -and $_ -notin 'gh', 'tar', 'chmod', 'Expand-Archive', 'Get-CimInstance' -and -not (Get-Command -Name $_ -CommandType Cmdlet -ErrorAction Ignore) })
         ($foreign -join ', ') | Should-Be ''
     }
 }

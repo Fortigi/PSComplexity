@@ -37,7 +37,7 @@ $cfg.CodeCoverage.OutputPath = Join-Path ([System.IO.Path]::GetTempPath()) "pscx
 
 $result = Invoke-Pester -Configuration $cfg
 . (Join-Path $PSScriptRoot 'ReleaseDecisions.ps1')
-$fault = Get-PSCxTestRunFault -FailedCount $result.FailedCount `
+$fault = Get-GateTestRunFault -FailedCount $result.FailedCount `
     -ContainerResult @($result.Containers | ForEach-Object { [string]$_.Result }) `
     -ContainerName @($result.Containers | ForEach-Object { Split-Path $_.Item -Leaf })
 if ($fault) {

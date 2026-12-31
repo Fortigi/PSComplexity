@@ -29,13 +29,13 @@ foreach ($p in $ManifestPath, $ChangelogPath) {
     if (-not (Test-Path -LiteralPath $p)) { throw "Release gate cannot run: '$p' does not exist." }
 }
 
-$lines = @(Get-Content -LiteralPath $ChangelogPath)
+$changelog = Get-Content -LiteralPath $ChangelogPath -Raw
 $manifest = Import-PowerShellDataFile -LiteralPath $ManifestPath
 $moduleVersion = [string]$manifest.ModuleVersion
 $actual = [string]$manifest.PrivateData.PSData.ReleaseNotes
 
-$changelogVersion = Get-PSCxNewestVersion -Lines $lines
-$notes = if ($changelogVersion) { Get-PSCxConsumerNotes -Lines $lines -Version $changelogVersion } else { $null }
+$changelogVersion = Get-PSCxNewestVersion -Lines ($changelog -split '\r?\n')
+$notes = if ($changelogVersion) { Get-GateConsumerNotes -Section (Get-GateChangelogBody -Changelog $changelog -Name $changelogVersion) } else { $null }
 
 # The GitHub release for the version, which publish.yml creates from the same CHANGELOG section
 # once the gallery accepts it. Derived from ProjectUri rather than written out, so the repository
@@ -48,12 +48,9 @@ if ($Apply) {
     if ([string]::IsNullOrWhiteSpace($notes)) {
         throw "Cannot apply: CHANGELOG.md has no '### For consumers' block under [$changelogVersion]."
     }
-    if (-not $notes.StartsWith('**')) {
-        throw "Cannot apply: the '### For consumers' block under [$changelogVersion] does not open with a bold sentence, and the gallery lists only those."
-    }
-    $expected = Get-PSCxExpectedReleaseNotes -Version $changelogVersion -Notes $notes -ReleaseUrl $releaseUrl
+    $expected = Get-GateGalleryNotes -Module PSComplexity -Version $changelogVersion -Notes $notes -ReleaseUrl $releaseUrl
     $text = Get-Content -LiteralPath $ManifestPath -Raw
-    Get-PSCxRewrittenManifest -ManifestText $text -Notes $expected |
+    Get-GateRewrittenManifest -ManifestText $text -Notes $expected |
         Set-Content -LiteralPath $ManifestPath -NoNewline -Encoding utf8
     $check = [string](Import-PowerShellDataFile -LiteralPath $ManifestPath).PrivateData.PSData.ReleaseNotes
     if ($check -ne $expected) { throw 'ReleaseNotes did not survive the manifest update.' }
@@ -76,7 +73,7 @@ if ($CheckGallery) {
     }
     $published = @(Find-Module PSComplexity -RequiredVersion $moduleVersion -ErrorAction SilentlyContinue).Count -gt 0
     $stale = Get-GateStaleVersionFault -ModuleVersion $moduleVersion -IsPublished $published `
-        -HasUnreleasedContent (Test-PSCxHasUnreleasedContent -Lines $lines)
+        -HasUnreleasedContent (-not (Test-GateUnreleasedEmpty -Changelog $changelog))
     if ($stale) { $faults.Add($stale) }
 }
 if ($faults.Count -gt 0) {

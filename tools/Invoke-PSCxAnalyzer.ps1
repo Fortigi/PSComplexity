@@ -41,27 +41,9 @@ $ErrorActionPreference = 'Stop'
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 
-function Get-PSCxPin {
-    # One pinned value, preferring what the environment already holds.
-    #
-    # The workflows load pins.env into $env: after checkout, so in CI this reads the
-    # environment. Run by hand there is no such step, and falling back to the file is what
-    # stops a local run using a different analyzer, or a different path list, than the gate.
-    [OutputType([string])]
-    [CmdletBinding()]
-    param([Parameter(Mandatory)] [string]$Name)
-
-    $fromEnv = [Environment]::GetEnvironmentVariable($Name)
-    if ($fromEnv) { return $fromEnv }
-
-    $pins = Join-Path -Path $repoRoot -ChildPath '.github/pins.env'
-    $value = Get-GatePinValue -Line (Get-Content -LiteralPath $pins) -Name $Name
-    if (-not $value) { throw "$Name is set neither in the environment nor in $pins." }
-    return $value
-}
-
-if (-not $Path) { $Path = (Get-PSCxPin -Name 'PSSA_PATHS') -split ' ' | Where-Object { $_ } }
-if (-not $AnalyzerVersion) { $AnalyzerVersion = Get-PSCxPin -Name 'PSSA_VERSION' }
+$pins = Join-Path -Path $repoRoot -ChildPath '.github/pins.env'
+if (-not $Path) { $Path = (Get-GatePin -Name 'PSSA_PATHS' -Path $pins) -split ' ' | Where-Object { $_ } }
+if (-not $AnalyzerVersion) { $AnalyzerVersion = Get-GatePin -Name 'PSSA_VERSION' -Path $pins }
 
 # Refuse to analyse nothing. Without this an empty or misparsed PSSA_PATHS makes both gates
 # report clean over zero files -- a lint gate that cannot fail, which looks exactly like a

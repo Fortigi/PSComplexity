@@ -34,7 +34,7 @@ Describe 'Get-GateJobResultFault' {
     }
 }
 
-Describe 'Get-PSCxUngatedJobFault' {
+Describe 'Get-GateUngatedJobFault' {
     BeforeAll {
         # `on:` holds an indented key before the jobs and a comment sits at column 0 between them:
         # read as a job, the first is a false alarm; read as the end of the jobs, the second hides one.
@@ -46,25 +46,25 @@ Describe 'Get-PSCxUngatedJobFault' {
     }
 
     It 'accepts an aggregate that waits for every other job' {
-        @(Get-PSCxUngatedJobFault -Line (JobList '[gates, mutation]')) -join ' ' | Should-Be ''
+        @(Get-GateUngatedJobFault -Line (JobList '[gates, mutation]')) -join ' ' | Should-Be ''
     }
 
     It 'names the job that can fail unseen, and only that one, for needs: <_>' -ForEach 'gates', '[gates]' {
-        $f = @(Get-PSCxUngatedJobFault -Line (JobList $_))
+        $f = @(Get-GateUngatedJobFault -Line (JobList $_))
         $f.Count | Should-Be 1
         $f[0] | Should-BeLikeString "*does not wait for the job 'mutation'*"
     }
 
     It 'refuses the job line "<_>", which it cannot read' -ForEach '  "lint":', '  lint :', '  li.nt:', '  lint: { runs-on: x }', '   lint:' {
         # Unread, the job would be missing from needs without anybody noticing.
-        $f = @(Get-PSCxUngatedJobFault -Line (@('jobs:', $_, '    runs-on: x') + (JobList '[gates, mutation]')[3..10]))
+        $f = @(Get-GateUngatedJobFault -Line (@('jobs:', $_, '    runs-on: x') + (JobList '[gates, mutation]')[3..10]))
         $f.Count | Should-Be 1
         $f[0] | Should-BeLikeString "The line '$($_.Trim())' stands where*"
     }
 
     It 'refuses a workflow without the aggregate, or with nothing beside it' {
-        @(Get-PSCxUngatedJobFault -Line @('jobs:', '  gates:', '    runs-on: x')) -join ' ' | Should-BeLikeString "No job named 'test'*"
-        @(Get-PSCxUngatedJobFault -Line @('jobs:', '  test:', '    runs-on: x')) -join ' ' | Should-BeLikeString '*is the only job*'
+        @(Get-GateUngatedJobFault -Line @('jobs:', '  gates:', '    runs-on: x')) -join ' ' | Should-BeLikeString "No job named 'test'*"
+        @(Get-GateUngatedJobFault -Line @('jobs:', '  test:', '    runs-on: x')) -join ' ' | Should-BeLikeString '*is the only job*'
     }
 }
 
@@ -76,15 +76,15 @@ Describe 'needs written over several lines' {
         @{ Form = 'a list under the key itself'; To = '    needs:', '    - gates', '    - powershell', '    - "mutation"' }
         @{ Form = 'in brackets'; To = '    needs: [gates, powershell,', '      mutation]' }
     ) {
-        @(Get-PSCxUngatedJobFault -Line (Edited -Find $script:one -Replace $To)) -join ' ' | Should-Be ''
+        @(Get-GateUngatedJobFault -Line (Edited -Find $script:one -Replace $To)) -join ' ' | Should-Be ''
         # And still names what is missing: here the last of the two.
         $short = @($To) -replace 'mutation', 'gates'
-        @(Get-PSCxUngatedJobFault -Line (Edited -Find $script:one -Replace $short)) -join ' ' | Should-BeLikeString "*does not wait for the job 'mutation'*"
+        @(Get-GateUngatedJobFault -Line (Edited -Find $script:one -Replace $short)) -join ' ' | Should-BeLikeString "*does not wait for the job 'mutation'*"
     }
 
     It 'does not take a job named only in a comment, or on the next key, for one it waits for' {
         $to = '    needs: [gates, powershell] # not mutation', '    name: mutation'
-        @(Get-PSCxUngatedJobFault -Line (Edited -Find $script:one -Replace $to)) -join ' ' | Should-BeLikeString "*does not wait for the job 'mutation'*"
+        @(Get-GateUngatedJobFault -Line (Edited -Find $script:one -Replace $to)) -join ' ' | Should-BeLikeString "*does not wait for the job 'mutation'*"
     }
 }
 
@@ -196,7 +196,7 @@ Describe 'Get-PSCxSwallowedFailureFault' {
     }
 }
 
-Describe 'Get-PSCxStepConditionFault' {
+Describe 'Get-GateStepConditionFault' {
     It 'catches <Case>' -ForEach @(
         @{ Case = 'a misspelled plan output'; Find = "        if: steps.plan.outputs.selfmutation != 'false'"; Replace = @("        if: steps.plan.outputs.selfmutations == 'true'"); Step = 'Self-assess*' }
         @{ Case = 'tests kept off Windows'; Find = '      - name: Tests (reference scores + self-complexity gate)'; Step = 'Tests (reference*'
@@ -209,7 +209,7 @@ Describe 'Get-PSCxStepConditionFault' {
             Replace = @('      - if: false', '        name: Tests (reference scores + self-complexity gate)')
         }
     ) {
-        $f = @(Get-PSCxStepConditionFault -Line (Edited -Find $Find -Replace $Replace))
+        $f = @(Get-GateStepConditionFault -Allowed $script:PSCxStepCondition -ListName '$script:PSCxStepCondition in tools/ReleaseDecisions.ps1' -Line (Edited -Find $Find -Replace $Replace))
         $f.Count | Should-Be 1
         $f[0] | Should-BeLikeString "The step '$Step' has the condition*"
     }
@@ -224,19 +224,19 @@ Describe 'Get-PSCxStepConditionFault' {
 
     It 'accepts a listed condition in ${{ }}, and says where to list a new one' {
         $if = "        if: steps.plan.outputs.selfmutation != 'false'"
-        @(Get-PSCxStepConditionFault -Line (Edited -Find $if -Replace "        if: `${{ steps.plan.outputs.selfmutation != 'false' }}")) -join ' ' | Should-Be ''
-        @(Get-PSCxStepConditionFault -Line (Edited -Find $if -Replace '        if: success()')) -join ' ' | Should-BeLikeString '*put it in $script:PSCxStepCondition*'
+        @(Get-GateStepConditionFault -Allowed $script:PSCxStepCondition -ListName '$script:PSCxStepCondition in tools/ReleaseDecisions.ps1' -Line (Edited -Find $if -Replace "        if: `${{ steps.plan.outputs.selfmutation != 'false' }}")) -join ' ' | Should-Be ''
+        @(Get-GateStepConditionFault -Allowed $script:PSCxStepCondition -ListName '$script:PSCxStepCondition in tools/ReleaseDecisions.ps1' -Line (Edited -Find $if -Replace '        if: success()')) -join ' ' | Should-BeLikeString '*put it in $script:PSCxStepCondition*'
     }
 
     It 'lists only steps ci.yml has, each with its condition' {
         # With nothing allowed every condition is named, which also shows that they are all read.
-        $f = @(Get-PSCxStepConditionFault -Line $script:ciLine -Allowed @{})
+        $f = @(Get-GateStepConditionFault -Line $script:ciLine -ListName 'the list' -Allowed @{})
         $f.Count | Should-Be $script:PSCxStepCondition.Count
         foreach ($name in $script:PSCxStepCondition.Keys) { ($f -join "`n").Contains("'$name'") | Should-BeTrue -Because $name }
     }
 }
 
-Describe 'ConvertFrom-PSCxYamlScalar' {
+Describe 'ConvertFrom-GateYamlScalar' {
     It 'reads <Text> as <Value>' -ForEach @(
         @{ Text = ' plan '; Value = 'plan' }
         @{ Text = ' plan # why'; Value = 'plan' }
@@ -246,7 +246,7 @@ Describe 'ConvertFrom-PSCxYamlScalar' {
         @{ Text = " 'it''s'"; Value = "it's" }
         @{ Text = " 'a' == 'b'"; Value = "'a' == 'b'" }
     ) {
-        ConvertFrom-PSCxYamlScalar -Text $Text | Should-Be $Value
+        ConvertFrom-GateYamlScalar -Text $Text | Should-Be $Value
     }
 }
 
@@ -358,7 +358,7 @@ Describe 'Test-PSCxJobResult.ps1' {
     }
 }
 
-Describe 'Get-PSCxSelfMutationFault' {
+Describe 'Get-GateSelfMutationFault' {
     BeforeAll {
         function script:RunResult {
             param([int]$ExitCode, [string]$Reason, [int]$Total = 10, [string[]]$Stale = @())
@@ -367,18 +367,18 @@ Describe 'Get-PSCxSelfMutationFault' {
     }
 
     It 'accepts a run that passed' {
-        Should-BeNull -Actual (Get-PSCxSelfMutationFault -Result (RunResult 0 'None'))
+        Should-BeNull -Actual (Get-GateSelfMutationFault -Result (RunResult 0 'None'))
     }
 
     It 'names the stale declarations rather than blaming the score' {
-        Get-PSCxSelfMutationFault -Result (RunResult 1 'StaleEquivalents' -Stale 'a:F:d') | Should-BeLikeString '*no longer describe this run: a:F:d.*'
+        Get-GateSelfMutationFault -Result (RunResult 1 'StaleEquivalents' -Stale 'a:F:d') | Should-BeLikeString '*no longer describe this run: a:F:d.*'
     }
 
     It 'fails a score that does not pass, with its reason' {
-        Get-PSCxSelfMutationFault -Result (RunResult 1 'BelowThreshold') | Should-Be 'Mutation score 90% does not pass (BelowThreshold).'
+        Get-GateSelfMutationFault -Result (RunResult 1 'BelowThreshold') | Should-Be 'Mutation score 90% does not pass (BelowThreshold).'
     }
 
     It 'fails a run without a mutant, whatever its exit code' {
-        Get-PSCxSelfMutationFault -Result (RunResult 0 'None' -Total 0) | Should-BeLikeString 'The run evaluated no mutants*'
+        Get-GateSelfMutationFault -Result (RunResult 0 'None' -Total 0) | Should-BeLikeString 'The run evaluated no mutants*'
     }
 }

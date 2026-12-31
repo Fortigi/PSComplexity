@@ -180,7 +180,7 @@ jobs:
           $cfg.Output.Verbosity = 'Detailed'
           $r = Invoke-Pester -Configuration $cfg
           . ./tools/ReleaseDecisions.ps1
-          $fault = Get-PSCxTestRunFault -FailedCount $r.FailedCount `
+          $fault = Get-GateTestRunFault -FailedCount $r.FailedCount `
               -ContainerResult @($r.Containers | ForEach-Object { [string]$_.Result }) `
               -ContainerName @($r.Containers | ForEach-Object { Split-Path $_.Item -Leaf })
           if ($fault) { throw $fault }
@@ -223,7 +223,7 @@ jobs:
       # Every part reports, so one run names the survivors of all of them.
       fail-fast: false
       matrix:
-        # The names from Get-PSCxMutationPart. tests/MutationParts.Tests.ps1 fails when the two lists
+        # The names from Get-GateMutationPart. tests/MutationParts.Tests.ps1 fails when the two lists
         # differ, and each part refuses to run when their lengths do.
         part: [scan-and-gate, other-files]
     runs-on: ubuntu-latest
