@@ -26,34 +26,39 @@ Describe 'the self config' {
     }
 }
 
-Describe 'Get-PSCxMutationPart' {
+Describe 'Get-GateMutationPart' {
     It 'puts every file of the self config in exactly one part' {
-        $held = @(Get-PSCxMutationPart -Mutate @($script:base.mutate) | ForEach-Object { $_.File })
+        $held = @(Get-GateMutationPart -Mutate @($script:base.mutate) -NamedPart $script:PSCxMutationNamedPart | ForEach-Object { $_.File })
         (@($held | Sort-Object) -join "`n") | Should-Be (@($script:base.mutate | Sort-Object) -join "`n")
     }
 
     It 'puts a file nobody named in the other part' {
         # What a new source file is: it must be mutated without anyone remembering the list.
-        $p = @(Get-PSCxMutationPart -Mutate 'named', 'new' -NamedFile 'named')
+        $p = @(Get-GateMutationPart -Mutate 'named', 'new' -NamedPart ([ordered]@{ 'scan-and-gate' = @('named') }))
         ($p | ForEach-Object { "$($_.Name)=$($_.File -join '+')" }) -join ',' | Should-Be 'scan-and-gate=named,other-files=new'
     }
 
     It 'makes no empty part when every file is named' {
         # A mutation config refuses an empty mutate list, so the part would fail over nothing.
-        @(Get-PSCxMutationPart -Mutate 'named' -NamedFile 'named').Name -join ',' | Should-Be 'scan-and-gate'
+        @(Get-GateMutationPart -Mutate 'named' -NamedPart ([ordered]@{ 'scan-and-gate' = @('named') })).Name -join ',' | Should-Be 'scan-and-gate'
     }
 
     It 'refuses a name the self config does not mutate' {
-        { Get-PSCxMutationPart -Mutate 'new' -NamedFile 'gone' } |
+        { Get-GateMutationPart -Mutate 'new' -NamedPart ([ordered]@{ 'scan-and-gate' = @('gone') }) } |
             Should-Throw -ExceptionMessage "*names 'gone', which the self config does not mutate*"
+    }
+
+    It 'refuses a file named in two parts' {
+        { Get-GateMutationPart -Mutate 'big', 'new' -NamedPart ([ordered]@{ alone = @('big'); again = @('big') }) } |
+            Should-Throw -ExceptionMessage "*names 'big' twice*"
     }
 }
 
-Describe 'Get-PSCxMutationPartConfig' {
+Describe 'Get-GateMutationPartConfig' {
     It 'keeps every declaration of the self config, each in the part that holds its file' {
         # A declaration carried into the wrong part is stale there; one carried nowhere is never judged.
-        $kept = foreach ($p in Get-PSCxMutationPart -Mutate @($script:base.mutate)) {
-            $c = Get-PSCxMutationPartConfig -BaseConfig $script:base -Part $p -ReportPath 'r.json'
+        $kept = foreach ($p in Get-GateMutationPart -Mutate @($script:base.mutate) -NamedPart $script:PSCxMutationNamedPart) {
+            $c = Get-GateMutationPartConfig -BaseConfig $script:base -Part $p -ReportPath 'r.json'
             foreach ($k in $c['equivalents'].Keys) {
                 @($p.File | Where-Object { $k.StartsWith("${_}:") }).Count | Should-Be 1 -Because "$k belongs to a file of $($p.Name)"
                 $k
@@ -63,7 +68,7 @@ Describe 'Get-PSCxMutationPartConfig' {
     }
 
     It 'narrows the files and their tests, and copies every other setting' {
-        $c = Get-PSCxMutationPartConfig -BaseConfig (SmallConfig) -Part ([pscustomobject]@{ File = @('a') }) -ReportPath 'part.json'
+        $c = Get-GateMutationPartConfig -BaseConfig (SmallConfig) -Part ([pscustomobject]@{ File = @('a') }) -ReportPath 'part.json'
         ($c.Keys -join ',') | Should-Be 'workers,mutate,reportPath,coveredLinesOnly,tests,equivalents'
         $c['workers'] | Should-Be 3
         ($c['mutate'] -join ',') | Should-Be 'a'
@@ -74,26 +79,26 @@ Describe 'Get-PSCxMutationPartConfig' {
     }
 
     It 'refuses a declaration about a file no part mutates' {
-        { Get-PSCxMutationPartConfig -BaseConfig (SmallConfig -Equivalent @{ 'gone:F:d' = 'why' }) -Part ([pscustomobject]@{ File = @('a') }) -ReportPath 'r' } |
+        { Get-GateMutationPartConfig -BaseConfig (SmallConfig -Equivalent @{ 'gone:F:d' = 'why' }) -Part ([pscustomobject]@{ File = @('a') }) -ReportPath 'r' } |
             Should-Throw -ExceptionMessage "*'gone:F:d' names no file in mutate*"
     }
 
     It 'refuses tests for a file no part mutates, as a whole run does' {
-        { Get-PSCxMutationPartConfig -BaseConfig (SmallConfig -Mutate 'a' -Equivalent @{}) -Part ([pscustomobject]@{ File = @('a') }) -ReportPath 'r' } |
+        { Get-GateMutationPartConfig -BaseConfig (SmallConfig -Mutate 'a' -Equivalent @{}) -Part ([pscustomobject]@{ File = @('a') }) -ReportPath 'r' } |
             Should-Throw -ExceptionMessage '*maps tests to files it does not mutate: b.*'
     }
 
     It 'refuses a file without a covering suite' {
-        { Get-PSCxMutationPartConfig -BaseConfig (SmallConfig -Mutate 'a', 'b', 'c') -Part ([pscustomobject]@{ File = @('c') }) -ReportPath 'r' } |
+        { Get-GateMutationPartConfig -BaseConfig (SmallConfig -Mutate 'a', 'b', 'c') -Part ([pscustomobject]@{ File = @('c') }) -ReportPath 'r' } |
             Should-Throw -ExceptionMessage "*maps no covering suite to 'c'*"
     }
 
     It 'refuses to leave out uncovered lines, which would differ between a part and a whole run' {
         # Absent means on: that is PSMutant's default.
         foreach ($value in $true, $null) {
-            { Get-PSCxMutationPartConfig -BaseConfig (SmallConfig -CoveredLinesOnly $value) -Part ([pscustomobject]@{ File = @('a') }) -ReportPath 'r' } |
-                Should-Throw -ExceptionMessage '*must set coveredLinesOnly to false*'
+            Get-PSCxCoveredLineFault -BaseConfig (SmallConfig -CoveredLinesOnly $value) | Should-BeLikeString '*must set coveredLinesOnly to false*'
         }
+        Should-BeNull -Actual (Get-PSCxCoveredLineFault -BaseConfig (SmallConfig))
     }
 }
 
@@ -119,6 +124,6 @@ Describe 'the parts ci.yml runs' {
         $line = @(Get-Content -LiteralPath (Join-Path $script:repo '.github/workflows/ci.yml') | Where-Object { $_ -match '^\s+part: \[' })
         $line.Count | Should-Be 1
         $names = (($line[0] -replace '^\s+part: \[', '') -replace '\]\s*$', '') -split ',\s*'
-        ($names -join ',') | Should-Be (@(Get-PSCxMutationPart -Mutate @($script:base.mutate)).Name -join ',')
+        ($names -join ',') | Should-Be (@(Get-GateMutationPart -Mutate @($script:base.mutate) -NamedPart $script:PSCxMutationNamedPart).Name -join ',')
     }
 }

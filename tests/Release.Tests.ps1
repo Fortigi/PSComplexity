@@ -25,6 +25,7 @@ BeforeAll {
         '### For consumers'
         'The previous release.'
     )
+    $script:ChangelogText = $script:Changelog -join "`n"
 }
 
 Describe 'Get-PSCxNewestVersion' {
@@ -38,26 +39,25 @@ Describe 'Get-PSCxNewestVersion' {
     }
 }
 
-Describe 'Get-PSCxConsumerNotes' {
+Describe 'Get-GateConsumerNotes' {
     It 'collects the block with its lines intact' {
         # Not collapsed to one line: the blank line between two entries is how the headlines
         # are found.
-        Get-PSCxConsumerNotes -Lines $script:Changelog -Version '1.2.3' |
+        Get-GateConsumerNotes -Section (Get-GateChangelogBody -Changelog $script:ChangelogText -Name '1.2.3') |
             Should-Be "A thing changed.`nIt changed for a reason."
     }
     It 'stops at the next ### heading, so internal entries never reach the gallery' {
         # The paired half of the test above: if the block ran on, the Fixed bullet would
         # appear in the published notes, which is where maintainer prose leaks to consumers.
-        Get-PSCxConsumerNotes -Lines $script:Changelog -Version '1.2.3' |
+        Get-GateConsumerNotes -Section (Get-GateChangelogBody -Changelog $script:ChangelogText -Name '1.2.3') |
             Should-NotBeLikeString '*internal detail*'
     }
     It 'stops at the next version heading' {
-        Get-PSCxConsumerNotes -Lines $script:Changelog -Version '1.2.2' |
+        Get-GateConsumerNotes -Section (Get-GateChangelogBody -Changelog $script:ChangelogText -Name '1.2.2') |
             Should-Be 'The previous release.'
     }
     It 'returns null when the version has no For consumers block' {
-        $lines = @('## [9.9.9] - 2026-01-01', '### Fixed', '- something')
-        Get-PSCxConsumerNotes -Lines $lines -Version '9.9.9' | Should-BeNull
+        Get-GateConsumerNotes -Section "### Fixed`n- something" | Should-BeNull
     }
 }
 
@@ -80,19 +80,19 @@ Describe 'Get-GateReleaseHeadline' {
     }
 }
 
-Describe 'Get-PSCxReleaseSection' {
+Describe 'Get-GateChangelogBody' {
     It 'takes every block under the version, up to the next version' {
-        Get-PSCxReleaseSection -Lines $script:Changelog -Version '1.2.3' |
+        Get-GateChangelogBody -Changelog $script:ChangelogText -Name '1.2.3' |
             Should-Be "### For consumers`n`nA thing changed.`nIt changed for a reason.`n`n### Fixed`n- an internal detail nobody outside needs"
     }
     It 'runs to the end of the file for the oldest version' {
-        Get-PSCxReleaseSection -Lines $script:Changelog -Version '1.2.2' | Should-Be "### For consumers`nThe previous release."
+        Get-GateChangelogBody -Changelog $script:ChangelogText -Name '1.2.2' | Should-Be "### For consumers`nThe previous release."
     }
     It 'returns null when the version has no heading' {
-        Get-PSCxReleaseSection -Lines $script:Changelog -Version '9.9.9' | Should-BeNull
+        Get-GateChangelogBody -Changelog $script:ChangelogText -Name '9.9.9' | Should-BeNull
     }
     It 'matches the version exactly, not as a pattern' {
-        Get-PSCxReleaseSection -Lines @('## [1x2x3] - d', 'wrong', '## [1.2.3] - d', 'right') -Version '1.2.3' | Should-Be 'right'
+        Get-GateChangelogBody -Changelog "## [1x2x3] - d`nwrong`n## [1.2.3] - d`nright" -Name '1.2.3' | Should-Be 'right'
     }
 }
 
@@ -103,7 +103,7 @@ Describe 'the real CHANGELOG, as the gallery will see it' {
     BeforeAll {
         $root = Split-Path -Parent $PSScriptRoot
         $version = (Import-PowerShellDataFile (Join-Path $root 'PSComplexity.psd1')).ModuleVersion
-        $script:RealConsumer = Get-PSCxConsumerNotes -Lines (Get-Content (Join-Path $root 'CHANGELOG.md')) -Version $version
+        $script:RealConsumer = Get-GateConsumerNotes -Section (Get-GateChangelogBody -Changelog (Get-Content (Join-Path $root 'CHANGELOG.md') -Raw) -Name $version)
     }
 
     It 'has a consumer block for the version in the manifest' {
@@ -129,20 +129,20 @@ Describe 'the real CHANGELOG, as the gallery will see it' {
     }
 }
 
-Describe 'Get-PSCxExpectedReleaseNotes' {
+Describe 'Get-GateGalleryNotes' {
     It 'names the release, lists the headlines and appends the link' {
-        Get-PSCxExpectedReleaseNotes -Version '1.2.3' -Notes "**A thing.** Why.`n`n**Another.** How." -ReleaseUrl 'https://x/releases/tag/v1.2.3' |
+        Get-GateGalleryNotes -Module PSComplexity -Version '1.2.3' -Notes "**A thing.** Why.`n`n**Another.** How." -ReleaseUrl 'https://x/releases/tag/v1.2.3' |
             Should-Be "PSComplexity 1.2.3`n`n- A thing.`n- Another.`n`nFull release notes: https://x/releases/tag/v1.2.3"
     }
     It 'omits the link entirely when there is no url' {
         # Paired with the case above: appending an empty url would publish a dangling
         # "Full release notes:" with nothing after it.
-        Get-PSCxExpectedReleaseNotes -Version '1.2.3' -Notes '**A thing.** Why.' -ReleaseUrl '' |
+        Get-GateGalleryNotes -Module PSComplexity -Version '1.2.3' -Notes '**A thing.** Why.' -ReleaseUrl '' |
             Should-Be "PSComplexity 1.2.3`n`n- A thing."
     }
 }
 
-Describe 'Get-PSCxRewrittenManifest' {
+Describe 'Get-GateRewrittenManifest' {
     BeforeAll {
         $script:Manifest = @'
 @{
@@ -161,7 +161,7 @@ Describe 'Get-PSCxRewrittenManifest' {
     It 'changes the notes and nothing else' {
         # The whole reason this exists rather than Update-ModuleManifest, which regenerates
         # the file: the comment, the layout and every other value have to survive.
-        $out = Get-PSCxRewrittenManifest -ManifestText $script:Manifest -Notes 'new notes'
+        $out = Get-GateRewrittenManifest -ManifestText $script:Manifest -Notes 'new notes'
         $out | Should-BeLikeString "*ReleaseNotes = 'new notes'*"
         $out | Should-BeLikeString '*A comment that explains WHY*'
         $out | Should-BeLikeString "*ProjectUri   = 'https://example/repo'*"
@@ -171,7 +171,7 @@ Describe 'Get-PSCxRewrittenManifest' {
     It 'doubles a quote so the result still parses' {
         # An apostrophe in the notes would otherwise close the string and leave a manifest
         # that cannot be read at all -- discovered at publish, on the irreversible step.
-        $out = Get-PSCxRewrittenManifest -ManifestText $script:Manifest -Notes "it's fixed"
+        $out = Get-GateRewrittenManifest -ManifestText $script:Manifest -Notes "it's fixed"
         $out | Should-BeLikeString "*'it''s fixed'*"
         $f = Join-Path ([System.IO.Path]::GetTempPath()) "psd-$([System.Guid]::NewGuid().ToString('N')).psd1"
         try {
@@ -182,10 +182,18 @@ Describe 'Get-PSCxRewrittenManifest' {
         finally { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
     }
 
+    It 'replaces a value that holds a quoted phrase at the end of a line, as a whole' {
+        # Read as the end of the value, that quote leaves the rest of it behind as loose words, and the
+        # manifest cannot be read any more.
+        $once = Get-GateRewrittenManifest -ManifestText $script:Manifest -Notes "- Says 'no'`n- And 'yes' }"
+        $twice = Get-GateRewrittenManifest -ManifestText $once -Notes 'short'
+        $twice | Should-Be (Get-GateRewrittenManifest -ManifestText $script:Manifest -Notes 'short')
+    }
+
     It 'refuses a manifest with no ReleaseNotes value rather than silently doing nothing' {
         # Returning the text unchanged would make -Apply a no-op and the verify step would
         # then fail forever with no way to fix it.
-        { Get-PSCxRewrittenManifest -ManifestText '@{ ModuleVersion = ''1.0.0'' }' -Notes 'x' } |
+        { Get-GateRewrittenManifest -ManifestText '@{ ModuleVersion = ''1.0.0'' }' -Notes 'x' } |
             Should-Throw
     }
 }
@@ -516,21 +524,21 @@ Describe 'Get-GateLintFault' {
     }
 }
 
-Describe 'Get-PSCxTestRunFault' {
+Describe 'Get-GateTestRunFault' {
     It 'says nothing about a run where every container passed' {
-        Get-PSCxTestRunFault -FailedCount 0 -ContainerResult @('Passed', 'Passed') -ContainerName @('a', 'b') |
+        Get-GateTestRunFault -FailedCount 0 -ContainerResult @('Passed', 'Passed') -ContainerName @('a', 'b') |
             Should-BeNull
     }
 
     It 'reports failing tests, and reports them FIRST' {
         # When a test genuinely fails its container is 'Failed' too. "3 tests failed" is the
         # better answer; "a file did not run" would send the reader to the wrong place.
-        Get-PSCxTestRunFault -FailedCount 3 -ContainerResult @('Failed') -ContainerName @('a') |
+        Get-GateTestRunFault -FailedCount 3 -ContainerResult @('Failed') -ContainerName @('a') |
             Should-BeLikeString '*3 test(s) failed*'
     }
 
     It 'does not say that a file never ran, because an AfterAll can fail after its tests' {
-        Get-PSCxTestRunFault -FailedCount 0 -ContainerResult @('Failed') -ContainerName @('a.Tests.ps1') |
+        Get-GateTestRunFault -FailedCount 0 -ContainerResult @('Failed') -ContainerName @('a.Tests.ps1') |
             Should-Be ('1 test file(s) failed without a failing test: a.Tests.ps1. Either the file did not load, for example because of a parse error, ' +
                 'or something outside its tests failed, such as an AfterAll.')
     }
@@ -538,19 +546,19 @@ Describe 'Get-PSCxTestRunFault' {
     It 'catches a file that never ran, which FailedCount cannot see' {
         # The whole point. A test file with a parse error contributes zero tests and zero
         # failures, so every gate asking only about FailedCount reports green.
-        Get-PSCxTestRunFault -FailedCount 0 -ContainerResult @('Passed', 'Failed') -ContainerName @('ok.Tests.ps1', 'broken.Tests.ps1') |
+        Get-GateTestRunFault -FailedCount 0 -ContainerResult @('Passed', 'Failed') -ContainerName @('ok.Tests.ps1', 'broken.Tests.ps1') |
             Should-BeLikeString '*broken.Tests.ps1*'
     }
 
     It 'allows a deliberately skipped container' {
         # Paired with the case above: treating every non-Passed result as a fault would make
         # a legitimate -Skip fail the build, and the fix would be to remove the check.
-        Get-PSCxTestRunFault -FailedCount 0 -ContainerResult @('Passed', 'Skipped') -ContainerName @('a', 'b') |
+        Get-GateTestRunFault -FailedCount 0 -ContainerResult @('Passed', 'Skipped') -ContainerName @('a', 'b') |
             Should-BeNull
     }
 
     It 'names every unrun file, not just the first' {
-        (Get-PSCxTestRunFault -FailedCount 0 -ContainerResult @('Failed', 'Failed') -ContainerName @('x.Tests.ps1', 'y.Tests.ps1')) |
+        (Get-GateTestRunFault -FailedCount 0 -ContainerResult @('Failed', 'Failed') -ContainerName @('x.Tests.ps1', 'y.Tests.ps1')) |
             Should-BeLikeString '*x.Tests.ps1, y.Tests.ps1*'
     }
 }
@@ -585,14 +593,18 @@ Describe 'Get-PSCxTestRunError' {
     }
 }
 
-Describe 'Get-PSCxPesterLegFault' {
+Describe 'Get-GatePesterLegFault' {
     It 'has nothing to say about a leg that passed' {
-        Get-PSCxPesterLegFault -Version 5.7.1 -ExitCode 0 -Output @('STARTED 7.6.0') | Should-BeNull
+        Get-GatePesterLegFault -Module PSComplexity -Version 5.7.1 -HostVersion 7.6.0 -ExitCode 0 -Output @('STARTED 7.6.0') | Should-BeNull
+    }
+
+    It 'does not pass a child that ended well before its first line' {
+        Get-GatePesterLegFault -Module PSComplexity -Version 5.7.1 -ExitCode 0 -Output @() | Should-BeLikeString 'Pester 5.7.1: that PowerShell never started (exit code 0)*'
     }
 
     It 'does not blame the module when PowerShell crashed before it ran a line' {
         foreach ($out in @(), $null, @('', 'free(): invalid pointer')) {
-            Get-PSCxPesterLegFault -Version 5.7.1 -ExitCode 134 -Output $out |
+            Get-GatePesterLegFault -Module PSComplexity -Version 5.7.1 -ExitCode 134 -Output $out |
                 Should-BeLikeString 'Pester 5.7.1: that PowerShell never started (exit code 134), so nothing was proven about this module.*'
         }
     }
@@ -601,10 +613,10 @@ Describe 'Get-PSCxPesterLegFault' {
         @{ Code = 1; Like = '*PSComplexity does not work correctly under it (exit code 1).' }
         @{ Code = 2; Like = '*unusable on this PowerShell*' }
         @{ Code = 3; Like = '*not installed*' }
-        @{ Code = 4; Like = "*the gate's own consumer fixture did not run*" }
+        @{ Code = 4; Like = "*the gate's own fixture did not run*" }
     ) {
         # More lines than the first, which must not hide it.
-        Get-PSCxPesterLegFault -Version 5.7.1 -HostVersion 7.6.0 -ExitCode $Code -Output @('STARTED 7.6.0', 'another line') | Should-BeLikeString $Like
+        Get-GatePesterLegFault -Module PSComplexity -Version 5.7.1 -HostVersion 7.6.0 -ExitCode $Code -Output @('STARTED 7.6.0', 'another line') | Should-BeLikeString $Like
     }
 }
 
@@ -776,26 +788,26 @@ Describe 'main must not claim a version that already shipped' {
 
     It 'reads content under [Unreleased] and stops at the next heading' {
         $lines = @('# CL', '', '## [Unreleased]', '', '### Fixed', '- a thing', '', '## [0.4.0] - 2026-08-23', '- x')
-        Should-BeTrue -Actual (Test-PSCxHasUnreleasedContent -Lines $lines)
+        Should-BeFalse -Actual (Test-GateUnreleasedEmpty -Changelog ($lines -join "`n"))
     }
 
     It 'treats a whitespace-only [Unreleased] as empty' {
         # Blank lines are how the section looks between releases; counting them as content
         # would fault every repo that keeps the heading in place.
         $lines = @('# CL', '', '## [Unreleased]', '', '   ', '', '## [0.4.0] - 2026-08-23', '- x')
-        Should-BeFalse -Actual (Test-PSCxHasUnreleasedContent -Lines $lines)
+        Should-BeTrue -Actual (Test-GateUnreleasedEmpty -Changelog ($lines -join "`n"))
     }
 
     It 'does not mistake a later version body for unreleased content' {
         # The discriminating case: entries exist in the file, but below the next heading. A
         # scan that forgets to stop would report every changelog as having unreleased work.
         $lines = @('# CL', '', '## [Unreleased]', '', '## [0.4.0] - 2026-08-23', '', '### Fixed', '- a released thing')
-        Should-BeFalse -Actual (Test-PSCxHasUnreleasedContent -Lines $lines)
+        Should-BeTrue -Actual (Test-GateUnreleasedEmpty -Changelog ($lines -join "`n"))
     }
 
-    It 'is false when there is no [Unreleased] heading at all' {
+    It 'treats a missing [Unreleased] heading as empty' {
         $lines = @('# CL', '', '## [0.4.0] - 2026-08-23', '- x')
-        Should-BeFalse -Actual (Test-PSCxHasUnreleasedContent -Lines $lines)
+        Should-BeTrue -Actual (Test-GateUnreleasedEmpty -Changelog ($lines -join "`n"))
     }
 }
 
@@ -806,20 +818,20 @@ Describe 'a pin is watched, not just written down' {
     # bug that scored EVERY mutant killed -- and CI was green throughout.
 
     It 'reports a pin the gallery has moved past' {
-        Get-PSCxStalePinFault -Name 'Pester' -Pinned '5.0.0' -Latest '6.1.0' |
+        Get-GateStalePinFault -Name 'Pester' -Pinned '5.0.0' -Latest '6.1.0' |
             Should-MatchString ([regex]::Escape('6.1.0 is available'))
     }
 
     It 'says nothing when the pin is the newest release' {
         # First kept case. Without it, a checker that faulted on every pin would pass the
         # test above and file an issue every week about nothing.
-        Should-BeNull -Actual (Get-PSCxStalePinFault -Name 'Pester' -Pinned '6.1.0' -Latest '6.1.0')
+        Should-BeNull -Actual (Get-GateStalePinFault -Name 'Pester' -Pinned '6.1.0' -Latest '6.1.0')
     }
 
     It 'says nothing when the pin is ahead of the gallery' {
         # Second kept case, and not hypothetical: a prerelease or a yanked version leaves the
         # pin ahead, and a string comparison would call 6.1.0 newer than 10.0.0.
-        Should-BeNull -Actual (Get-PSCxStalePinFault -Name 'Pester' -Pinned '10.0.0' -Latest '6.1.0')
+        Should-BeNull -Actual (Get-GateStalePinFault -Name 'Pester' -Pinned '10.0.0' -Latest '6.1.0')
     }
 
     It 'reports an unreachable gallery as unknown, not as current' {
@@ -827,12 +839,12 @@ Describe 'a pin is watched, not just written down' {
         # when a module is current and when the gallery cannot be reached; treating those
         # alike would make every run report all-clear -- a watcher that has silently stopped
         # being able to fail.
-        Get-PSCxStalePinFault -Name 'Pester' -Pinned '6.1.0' -Latest '' |
+        Get-GateStalePinFault -Name 'Pester' -Pinned '6.1.0' -Latest '' |
             Should-MatchString 'freshness is unknown'
     }
 
     It 'reports a module with no pin at all' {
-        Get-PSCxStalePinFault -Name 'Pester' -Pinned '' -Latest '6.1.0' |
+        Get-GateStalePinFault -Name 'Pester' -Pinned '' -Latest '6.1.0' |
             Should-MatchString 'no pinned version'
     }
 

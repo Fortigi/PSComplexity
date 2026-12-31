@@ -7,7 +7,7 @@
 #   Invoke-PSMutation -ConfigFile ./psmutant.self.config.json -SourceRoot .
 [CmdletBinding()]
 param(
-    # A name from Get-PSCxMutationPart.
+    # A name from Get-GateMutationPart.
     [Parameter(Mandatory)] [string]$Part,
     # How many parts the caller runs. Compared with how many there are, so a workflow that runs
     # fewer fails in every part instead of leaving one out unnoticed.
@@ -18,23 +18,20 @@ $repo = Split-Path -Parent $PSScriptRoot
 . (Join-Path -Path $PSScriptRoot -ChildPath 'MutationParts.ps1')
 . (Join-Path -Path $PSScriptRoot -ChildPath 'ReleaseDecisions.ps1')
 
-# The environment first, as CI loads pins.env into it; the file is what makes a run by hand the same.
-$pins = Get-Content -LiteralPath (Join-Path $repo '.github/pins.env')
 foreach ($name in 'Pester', 'PSMutant') {
-    $key = "$($name.ToUpperInvariant())_VERSION"
-    $version = [Environment]::GetEnvironmentVariable($key)
-    if (-not $version) { $version = Get-GatePinValue -Line $pins -Name $key }
-    if (-not $version) { throw "$key is set neither in the environment nor in .github/pins.env." }
+    $version = Get-GatePin -Name "$($name.ToUpperInvariant())_VERSION" -Path (Join-Path $repo '.github/pins.env')
     Import-Module $name -RequiredVersion $version -Force
 }
 
 $base = Get-Content -LiteralPath (Join-Path $repo 'psmutant.self.config.json') -Raw | ConvertFrom-Json
-$parts = @(Get-PSCxMutationPart -Mutate @($base.mutate))
+$fault = Get-PSCxCoveredLineFault -BaseConfig $base
+if ($fault) { throw $fault }
+$parts = @(Get-GateMutationPart -Mutate @($base.mutate) -NamedPart $script:PSCxMutationNamedPart)
 $fault = Get-GateMutationPartFault -Requested $Part -Of $Of -Name @($parts.Name)
 if ($fault) { throw $fault }
 $mine = $parts | Where-Object { $_.Name -eq $Part }
 
-$config = Get-PSCxMutationPartConfig -BaseConfig $base -Part $mine -ReportPath "reports/ps-mutation-self-$Part.json"
+$config = Get-GateMutationPartConfig -BaseConfig $base -Part $mine -ReportPath "reports/ps-mutation-self-$Part.json"
 $configFile = Join-Path ([System.IO.Path]::GetTempPath()) "pscx-mutation-part-$([guid]::NewGuid().ToString('N')).json"
 try {
     $config | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $configFile -Encoding utf8
@@ -44,5 +41,5 @@ try {
 finally { Remove-Item -LiteralPath $configFile -Force -ErrorAction SilentlyContinue }
 
 Write-Output "Self mutation score, part ${Part}: $($result.Score)% ($($result.Killed)/$($result.Total))"
-$fault = Get-PSCxSelfMutationFault -Result $result
+$fault = Get-GateSelfMutationFault -Result $result
 if ($fault) { throw $fault }

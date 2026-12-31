@@ -109,10 +109,15 @@ and means a future test that does start one cannot quietly halve the number.
 - **`tools/shared/` is the same folder, byte for byte, in this repository and in PSMutant.** Change a
   file there in both, with one pull request each. The names in it start with `Gate` and belong to
   neither module, and nothing in it calls a function from outside the folder. `ReleaseDecisions.ps1`
-  loads it, except the two files that only one script needs. The weekly `pin-freshness.yml` compares
+  loads it, except the files that only one script needs. The weekly `pin-freshness.yml` compares
   the two folders with `tools/Compare-PSCxSharedTool.ps1` and opens an issue when they differ. It does
   not see a difference in line endings or in a byte order mark. A
   function that has to differ moves out of the folder; one that is only alike never goes in.
+
+  Some decisions look alike and stay apart on purpose. The two `ci.yml` files name their last job and
+  their steps differently, so what can swallow a failure (`Get-PSCxSwallowedFailureFault`) and which steps
+  a job must have are checked by different rules. Which paths a gate does not read differs too, so
+  `Test-PSCxSkipSafePath` stays here and only the plan built on it is shared.
 
 - **`src/shared/` is the same agreement for code that ships.** Both modules follow links and write
   documents in the same way, and a fault repaired in one copy only is still in the other. The names there

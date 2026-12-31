@@ -83,7 +83,7 @@ jobs:
           $cfg.Should.DisableV5 = $true
           $r = Invoke-Pester -Configuration $cfg
           . ./tools/ReleaseDecisions.ps1
-          $fault = Get-PSCxTestRunFault -FailedCount $r.FailedCount `
+          $fault = Get-GateTestRunFault -FailedCount $r.FailedCount `
               -ContainerResult @($r.Containers | ForEach-Object { [string]$_.Result }) `
               -ContainerName @($r.Containers | ForEach-Object { Split-Path $_.Item -Leaf })
           if ($fault) { throw "$fault Not publishing." }
@@ -231,7 +231,7 @@ jobs:
           # The generated list of merged pull requests follows it.
           . ./tools/ReleaseDecisions.ps1
           $version = $env:TAG.TrimStart('v')
-          $section = Get-PSCxReleaseSection -Lines @(Get-Content ./CHANGELOG.md) -Version $version
+          $section = Get-GateChangelogBody -Changelog (Get-Content ./CHANGELOG.md -Raw) -Name $version
           if ([string]::IsNullOrWhiteSpace($section)) { throw "CHANGELOG.md has no section for $version." }
           # The outside contributors whose issues and pull requests went into it are thanked (#220):
           # in the body, and on each item once the release exists. Best effort -- a question GitHub

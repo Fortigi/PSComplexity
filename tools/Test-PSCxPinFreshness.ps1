@@ -48,7 +48,7 @@ foreach ($name in $watched.Keys) {
         # fault rather than as good news.
         Write-Verbose "Find-Module failed for ${name}: $($_.Exception.Message)"
     }
-    $fault = Get-PSCxStalePinFault -Name $name -Pinned $pinned -Latest $latest
+    $fault = Get-GateStalePinFault -Name $name -Pinned $pinned -Latest $latest
     if ($fault) { $faults.Add($fault) }
 }
 # --- the LISTS ------------------------------------------------------------------------------------
