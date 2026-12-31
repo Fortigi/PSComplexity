@@ -42,7 +42,7 @@ function Get-PSCxNewestVersion {
     [CmdletBinding()]
     param([Parameter(Mandatory)] [AllowEmptyCollection()] [AllowEmptyString()] [string[]]$Lines)
     foreach ($line in $Lines) {
-        if ($line -match '^##\s*\[(\d+\.\d+\.\d+)\]') { return $Matches[1] }
+        if ($line -match '^##\s+\[(\d+\.\d+\.\d+)\]') { return $Matches[1] }
     }
     return $null
 }

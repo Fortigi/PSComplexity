@@ -89,8 +89,8 @@ Describe '<_>/shared' -ForEach 'tools', 'src' {
         # Both kinds were found, so an empty answer below means something.
         @($called | Where-Object { $_ -in $own }).Count | Should-BeGreaterThan 0
         $called | Should-ContainCollection 'ForEach-Object'
-        # Expand-Archive comes with PowerShell, as a function. Get-CimInstance exists on Windows only, where the function that calls it is used.
-        $foreign = @($called | Where-Object { $_ -notin $own -and $_ -notin 'gh', 'tar', 'chmod', 'Expand-Archive', 'Get-CimInstance' -and -not (Get-Command -Name $_ -CommandType Cmdlet -ErrorAction Ignore) })
+        # Get-CimInstance exists on Windows only, where the function that calls it is used.
+        $foreign = @($called | Where-Object { $_ -notin $own -and $_ -notin 'gh', 'tar', 'chmod', 'Get-CimInstance' -and -not (Get-Command -Name $_ -CommandType Cmdlet -ErrorAction Ignore) })
         ($foreign -join ', ') | Should-Be ''
     }
 }

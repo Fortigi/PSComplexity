@@ -598,6 +598,10 @@ Describe 'Get-GatePesterLegFault' {
         Get-GatePesterLegFault -Module PSComplexity -Version 5.7.1 -HostVersion 7.6.0 -ExitCode 0 -Output @('STARTED 7.6.0') | Should-BeNull
     }
 
+    It 'does not pass a child that ended well before its first line' {
+        Get-GatePesterLegFault -Module PSComplexity -Version 5.7.1 -ExitCode 0 -Output @() | Should-BeLikeString 'Pester 5.7.1: that PowerShell never started (exit code 0)*'
+    }
+
     It 'does not blame the module when PowerShell crashed before it ran a line' {
         foreach ($out in @(), $null, @('', 'free(): invalid pointer')) {
             Get-GatePesterLegFault -Module PSComplexity -Version 5.7.1 -ExitCode 134 -Output $out |
