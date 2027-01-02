@@ -613,8 +613,9 @@ Describe 'an update that did not read every file of the baseline (#232)' {
     }
 
     It 'lets a baseline that names no directory lose a deleted file its own directory had' {
-        # The same shape the other way round: the baseline is where the run is.
-        $away = @{ Name = @('src/A.ps1', 'src/T.ps1'); Recorded = $false; PathComparison = $script:PathCmp }
+        # The same shape the other way round: the baseline is where the run is. A baseline names a file once
+        # for each unit in it, and the message once.
+        $away = @{ Name = @('src/A.ps1', 'src/A.ps1', 'src/T.ps1'); Recorded = $false; PathComparison = $script:PathCmp }
         $inner = Join-Path $script:lossRepo 'tests'
         Get-PSCxDirectoryFault @away -Base $inner -Start $inner -Root $inner | Should-BeNull
         Get-PSCxDirectoryFault @away -Base $inner -Start $script:lossRepo -Root $inner | Should-BeLikeString '*does not hold src/A.ps1, but*'

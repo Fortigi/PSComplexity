@@ -392,6 +392,16 @@ Describe 'a changed file under a given path that was not read (#240)' {
         New-Item -ItemType Directory -Path $dir, (Join-Path $script:unread 'my1proj') -Force | Out-Null
         @(Get-PSCxPathDirectory -Path $dir) -join '|' | Should-Be $dir
     }
+
+    It 'gives a hidden directory, by its name and beside one that a wildcard matches' {
+        # A name with a dot is hidden by itself on Linux only.
+        $root = Join-Path $script:unread 'hid'
+        $hidden, $seen = (Join-Path $root '.xhid'), (Join-Path $root 'hid')
+        New-Item -ItemType Directory -Path $hidden, $seen -Force | Out-Null
+        if ($IsWindows) { (Get-Item -LiteralPath $hidden -Force).Attributes += 'Hidden' }
+        @(Get-PSCxPathDirectory -Path $hidden) -join '|' | Should-Be $hidden
+        @(Get-PSCxPathDirectory -Path (Join-Path $root '*hid')) | Sort-Object | Should-BeCollection (@($hidden, $seen) | Sort-Object)
+    }
 }
 
 Describe 'a change named by another path than the gate uses (#244)' {
@@ -458,6 +468,16 @@ Describe 'a change named by another path than the gate uses (#244)' {
         $unread.File -join '|' | Should-Be 'elsewhere/x.ps1 (reached as src/link/x.ps1)'
         $unread[0].Certain | Should-BeTrue
         (AliasScan './src' 'src/link/x.ps1' -Recurse:$Recurse).UnreadChange.File -join '|' | Should-Be 'elsewhere/x.ps1 (reached as src/link/x.ps1)'
+    }
+
+    It 'finds a link deep in the path, and a hidden one' {
+        $root = Join-Path $script:alias 'nest'
+        $deep, $hidden = (Join-Path $root 'one/two/lnk'), (Join-Path $root '.lnk')
+        New-Item -ItemType Directory -Path (Join-Path $root 'one/two') -Force | Out-Null
+        foreach ($l in $deep, $hidden) { New-Item -ItemType $script:linkType -Path $l -Target (Join-Path $script:alias 'apart') | Out-Null }
+        if ($IsWindows) { (Get-Item -LiteralPath $hidden -Force).Attributes += 'Hidden' }
+        $known = [System.Collections.Generic.Dictionary[string, object]]::new()
+        @((Get-PSCxReachableDirectory -Directory $root -Known $known).Named) | Should-BeCollection @($root, $hidden, $deep) -IgnoreOrder
     }
 
     It 'follows a link behind a link, and stops where the links go round' {
